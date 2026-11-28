@@ -97,7 +97,7 @@ enum PanelScrollTarget {
         case .tile(let id):
             return row(id)
         case .section(let section, let index):
-            return sectionRow(section, index)
+            return sectionRow(section, index: index)
         case nil:
             return nil
         }
