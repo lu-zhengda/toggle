@@ -76,9 +76,9 @@ struct GridPanel: View {
             }
             .frame(minHeight: 28)
             .contentShape(Rectangle())
-            .reportPanelFrame(PanelFrameID.header(run.section, occurrence), to: frameStore)
         }
         .buttonStyle(FlatHeaderStyle())
+        .reportPanelFrame(PanelFrameID.header(run.section, occurrence), to: frameStore)
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .accessibilityLabel(run.section.title)
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
@@ -128,9 +128,9 @@ struct GridPanel: View {
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())
-            .reportPanelFrame(PanelFrameID.cell(id), to: frameStore)
         }
         .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == target))
+        .reportPanelFrame(PanelFrameID.cell(id), to: frameStore)
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .disabled(isInteractive && (blocked || !enabled))
         .opacity(enabled ? 1 : 0.4)

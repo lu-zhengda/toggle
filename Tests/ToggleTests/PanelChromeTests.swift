@@ -184,6 +184,9 @@ final class PanelChromeTests: XCTestCase {
         _ = NSApplication.shared
         let panel = TogglePanelModel(defaults: try freshDefaults())
         panel.viewMode = mode
+        for section in panel.state.collapsed {
+            panel.toggleCollapsed(section)
+        }
         if let hovered { panel.hover(hovered) }
         let store = PanelFrameStore()
         let width: CGFloat = mode == .list ? 320 : 340
@@ -232,11 +235,10 @@ final class PanelChromeTests: XCTestCase {
         for (id, header) in headers {
             let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.midX, y: header.midY), in: shot.frames))
             let reference = try referenceColor(shot, card: card, header: header)
-            let suffix = String(id.dropFirst("header-".count))
-            var obstacles: [CGRect] = []
-            if let title = shot.frames["header-title-" + suffix] { obstacles.append(title) }
-            if let chevron = shot.frames["chevron-" + suffix] { obstacles.append(chevron) }
-            if let icons = shot.frames["header-icons-" + suffix] { obstacles.append(icons) }
+            let glyphs = glyphFrames(id: id, header: header, card: card, frames: shot.frames)
+            var obstacles = [glyphs.title]
+            if let chevron = glyphs.chevron { obstacles.append(chevron) }
+            if let icons = glyphs.icons { obstacles.append(icons) }
             let radius = cardRadius(header: header, card: card)
             let mismatches = mismatchedPoints(
                 in: header,
@@ -262,7 +264,9 @@ final class PanelChromeTests: XCTestCase {
         _ hovered: PanelSnapshot,
         header id: String
     ) throws {
-        let chevron = try XCTUnwrap(rested.frames[PanelFrameID.chevron(.connectivity, 0)])
+        let headerFrame = try XCTUnwrap(rested.frames[id])
+        let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: headerFrame.midX, y: headerFrame.midY), in: rested.frames))
+        let chevron = try XCTUnwrap(glyphFrames(id: id, header: headerFrame, card: card, frames: rested.frames).chevron)
         try assertRegionMatches(rested, hovered, header: id, chevron: chevron)
         let changed = mismatchedPoints(in: chevron, shot: hovered, obstacles: [], inflate: 0) { sample in
             guard let other = rested.color(at: sample.point) else { return true }
@@ -314,9 +318,12 @@ final class PanelChromeTests: XCTestCase {
         frames: [String: CGRect]
     ) throws -> Bool {
         let headers = headerFrames(in: frames)
-        let header = try XCTUnwrap(headers.min { $0.value.minY < $1.value.minY })
-        let suffix = String(header.key.dropFirst("header-".count))
-        let title = try XCTUnwrap(frames["header-title-" + suffix])
+        let header = try XCTUnwrap(
+            headers.min { $0.value.minY < $1.value.minY },
+            frames.keys.sorted().joined(separator: ", ")
+        )
+        let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames))
+        let title = glyphFrames(id: header.key, header: header.value, card: card, frames: frames).title
         let anchor = CGPoint(x: min(title.maxX + 8, header.value.maxX - 2), y: title.midY)
         func score(_ flip: Bool) -> CGFloat {
             let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
@@ -339,6 +346,36 @@ final class PanelChromeTests: XCTestCase {
             "could not orient the bitmap upright \(upright) flipped \(flipped) title \(title) pixels \(rep.pixelsWide)x\(rep.pixelsHigh)"
         )
         return false
+    }
+
+    private func glyphFrames(
+        id: String,
+        header: CGRect,
+        card: CGRect,
+        frames: [String: CGRect]
+    ) -> (title: CGRect, chevron: CGRect?, icons: CGRect?) {
+        let suffix = String(id.dropFirst("header-".count))
+        if let title = frames["header-title-" + suffix] {
+            return (title, frames["chevron-" + suffix], frames["header-icons-" + suffix])
+        }
+        let inset: CGFloat = abs(header.minX - card.minX) < 2 ? 12 : 0
+        let section = ToggleSection.allCases.first { suffix.hasPrefix("\($0.rawValue)-") }
+        let font = NSFont.systemFont(
+            ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize,
+            weight: .semibold
+        )
+        let text = (section?.title ?? "").uppercased() as NSString
+        let size = text.size(withAttributes: [.font: font])
+        let title = CGRect(
+            x: header.minX + inset,
+            y: header.midY - size.height / 2,
+            width: size.width,
+            height: max(size.height, 1)
+        )
+        let chevron: CGRect? = inset == 0
+            ? CGRect(x: header.maxX - 13, y: header.midY - 6.5, width: 13, height: 13)
+            : nil
+        return (title, chevron, nil)
     }
 
     private func headerFrames(in frames: [String: CGRect]) -> [(key: String, value: CGRect)] {
