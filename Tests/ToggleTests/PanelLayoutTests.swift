@@ -60,9 +60,12 @@ final class PanelLayoutTests: XCTestCase {
     }
 
     func testBusyPickIsKeptUntilTheControllerAcceptsIt() {
-        let pick = DeferredPick(id: .mute, optionID: "42")
-        XCTAssertEqual(PickQueue.stored(pick, acceptsActions: false), pick)
-        XCTAssertNil(PickQueue.stored(pick, acceptsActions: true))
+        let first = DeferredPick(id: .mute, optionID: "42")
+        let second = DeferredPick(id: .airDrop, optionID: "Off")
+        XCTAssertEqual(PickQueue.enqueue(first, onto: [], acceptsActions: false), [first])
+        XCTAssertEqual(PickQueue.enqueue(second, onto: [first], acceptsActions: false), [first, second])
+        XCTAssertEqual(PickQueue.enqueue(first, onto: [], acceptsActions: true), [])
+        XCTAssertEqual(PickQueue.enqueue(second, onto: [first], acceptsActions: true), [first, second])
         XCTAssertFalse(ActionGate.accepts(isRefreshing: true, busyCount: 0))
         XCTAssertFalse(ActionGate.accepts(isRefreshing: false, busyCount: 1))
         XCTAssertTrue(ActionGate.accepts(isRefreshing: false, busyCount: 0))

@@ -110,9 +110,14 @@ struct DeferredPick: Equatable, Sendable {
 }
 
 enum PickQueue {
-    /// A closed menu still keeps the choice until the controller can accept it.
-    static func stored(_ pick: DeferredPick, acceptsActions: Bool) -> DeferredPick? {
-        acceptsActions ? nil : pick
+    /// Keeps every choice, in order, until the controller can accept the first one.
+    static func enqueue(
+        _ pick: DeferredPick,
+        onto pending: [DeferredPick],
+        acceptsActions: Bool
+    ) -> [DeferredPick] {
+        if acceptsActions, pending.isEmpty { return [] }
+        return pending + [pick]
     }
 }
 

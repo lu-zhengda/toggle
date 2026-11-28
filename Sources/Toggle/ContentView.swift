@@ -18,7 +18,7 @@ struct ContentView: View {
     @State private var highlight = 0
     @State private var measurement = PanelMeasurement()
     @State private var panelSize = CGSize(width: 340, height: 1)
-    @State private var pendingPick: DeferredPick?
+    @State private var pendingPicks: [DeferredPick] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -339,9 +339,11 @@ struct ContentView: View {
         guard menu.closeForPick(id) else { return }
         guard controller.toggleAvailability.isEnabled(id) else { return }
         let request = DeferredPick(id: id, optionID: option.id)
-        pendingPick = PickQueue.stored(request, acceptsActions: acceptsActions)
-        if pendingPick == nil {
+        let queued = PickQueue.enqueue(request, onto: pendingPicks, acceptsActions: acceptsActions)
+        if queued.isEmpty {
             ToggleActions.apply(option, for: id, controller: controller)
+        } else {
+            pendingPicks = queued
         }
         current = .tile(id)
         a11yFocus = .tile(id)
@@ -352,18 +354,21 @@ struct ContentView: View {
     }
 
     private func deliverPendingPick() {
-        guard let pendingPick, acceptsActions else { return }
+        guard acceptsActions, !pendingPicks.isEmpty else { return }
+        let pendingPick = pendingPicks.removeFirst()
         let options = ToggleActions.options(
             for: pendingPick.id,
             controller: controller,
             menuMinutes: panel.state.keepAwakeMenu.menuMinutes
         )
         guard let option = options.first(where: { $0.id == pendingPick.optionID }) else {
-            self.pendingPick = nil
+            deliverPendingPick()
             return
         }
-        self.pendingPick = nil
         ToggleActions.apply(option, for: pendingPick.id, controller: controller)
+        if acceptsActions {
+            deliverPendingPick()
+        }
     }
 
     private func activateFocused() {
