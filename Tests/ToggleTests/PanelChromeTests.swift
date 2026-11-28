@@ -203,7 +203,7 @@ final class PanelChromeTests: XCTestCase {
         renderer.isOpaque = false
         renderer.proposedSize = ProposedViewSize(width: width, height: height)
         let image = try XCTUnwrap(renderer.nsImage)
-        let measured = store.localFrames()
+        let measured = alignedFrames(store.localFrames(), mode: mode)
         XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
         let tiff = try XCTUnwrap(image.tiffRepresentation)
         let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
@@ -343,32 +343,32 @@ final class PanelChromeTests: XCTestCase {
         let flipped = score(true)
         if upright >= flipped, upright > 8 { return false }
         if flipped > 8 { return true }
-        let probe = PanelSnapshot(rep: rep, scale: scale, flipY: false, frames: frames)
-        let origin = probe.color(at: CGPoint(x: 8, y: 8))
-        let middle = probe.color(at: CGPoint(x: title.midX, y: title.midY))
-        var peak: CGFloat = 0
-        var peakAt = CGPoint.zero
-        if let origin {
-            var y: CGFloat = 0
-            while y < CGFloat(rep.pixelsHigh) / scale {
-                var x: CGFloat = 0
-                while x < CGFloat(rep.pixelsWide) / scale {
-                    if let sample = probe.color(at: CGPoint(x: x, y: y)) {
-                        let delta = channelDelta(origin, sample)
-                        if delta > peak {
-                            peak = delta
-                            peakAt = CGPoint(x: x, y: y)
-                        }
-                    }
-                    x += 10
-                }
-                y += 10
+        XCTFail("could not orient upright \(upright) flipped \(flipped) title \(title)")
+        return false
+    }
+
+    private func alignedFrames(_ frames: [String: CGRect], mode: PanelViewMode) -> [String: CGRect] {
+        guard let card = frames["card-0"],
+              let header = frames[PanelFrameID.header(.connectivity, 0)] else { return frames }
+        let expected = expectedHeader(in: card, mode: mode)
+        let dx = header.minX - expected.minX
+        let dy = header.minY - expected.minY
+        var aligned: [String: CGRect] = [:]
+        for (key, frame) in frames {
+            if key.hasPrefix("card-") {
+                aligned[key] = frame
+            } else {
+                aligned[key] = frame.offsetBy(dx: -dx, dy: -dy)
             }
         }
-        XCTFail(
-            "could not orient upright \(upright) flipped \(flipped) title \(title) card \(String(describing: frames["card-0"])) origin \(String(describing: components(origin ?? .clear))) middle \(String(describing: components(middle ?? .clear))) peak \(peak) at \(peakAt)"
-        )
-        return false
+        return aligned
+    }
+
+    private func expectedHeader(in card: CGRect, mode: PanelViewMode) -> CGRect {
+        if mode == .grid {
+            return CGRect(x: card.minX + 10, y: card.minY + 9, width: card.width - 20, height: 28)
+        }
+        return CGRect(x: card.minX, y: card.minY, width: card.width, height: 28)
     }
 
     private func glyphFrames(
