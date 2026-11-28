@@ -1,16 +1,66 @@
 import Combine
+import CoreGraphics
 import Foundation
+
+enum PanelHoverTarget: Hashable, Sendable {
+    case tile(ToggleID)
+    case section(ToggleSection, Int)
+    case chrome(HeaderAction)
+}
 
 /// Persisted panel layout: view mode, toggle order, visibility, section collapse,
 /// and which Keep Awake durations appear in the menu.
 @MainActor
 final class TogglePanelModel: ObservableObject {
     @Published private(set) var state: TogglePanelState
+    @Published private(set) var hovered: PanelHoverTarget?
     private let defaults: UserDefaults
+    private var hoverArmed = false
+    private var lastPointerLocation: CGPoint?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         state = TogglePanelState.load(from: defaults)
+    }
+
+    func hover(_ target: PanelHoverTarget) {
+        hovered = target
+    }
+
+    func notePointerLocation(_ location: CGPoint) {
+        if let lastPointerLocation, Self.pointerMoved(from: lastPointerLocation, to: location) {
+            hoverArmed = true
+        }
+        lastPointerLocation = location
+    }
+
+    func pointerMoved(over target: PanelHoverTarget, at location: CGPoint) {
+        notePointerLocation(location)
+        guard hoverArmed else { return }
+        hovered = target
+    }
+
+    func pointerEnded(_ target: PanelHoverTarget) {
+        guard hovered == target else { return }
+        hovered = nil
+    }
+
+    func notePanelOpened() { suspendHover() }
+    func notePanelClosed() { suspendHover() }
+    func notePanelResignedKey() { suspendHover() }
+    func notePanelHidden() { suspendHover() }
+    func notePanelOccluded() { suspendHover() }
+
+    private func suspendHover() {
+        hovered = nil
+        hoverArmed = false
+        lastPointerLocation = nil
+    }
+
+    private static func pointerMoved(from: CGPoint, to: CGPoint) -> Bool {
+        let dx = from.x - to.x
+        let dy = from.y - to.y
+        return (dx * dx) + (dy * dy) >= 1
     }
 
     var viewMode: PanelViewMode {

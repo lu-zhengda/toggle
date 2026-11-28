@@ -1,16 +1,29 @@
 import SwiftUI
 
+private struct PanelHeaderPressedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var panelHeaderPressed: Bool {
+        get { self[PanelHeaderPressedKey.self] }
+        set { self[PanelHeaderPressedKey.self] = newValue }
+    }
+}
+
 struct QuietChevron: View {
     var isOpen: Bool
     var pointsUpWhenOpen = true
     var includesHitArea = true
+    var emphasized = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelHeaderPressed) private var pressed
 
     var body: some View {
         Image(systemName: ChevronMark.symbol)
             .font(.system(size: ChevronMark.pointSize, weight: .regular))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(emphasized || pressed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
             .rotationEffect(.degrees(rotation))
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isOpen)
             .frame(width: ChevronMark.pointSize, height: ChevronMark.pointSize)

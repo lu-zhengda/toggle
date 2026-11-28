@@ -98,14 +98,6 @@ enum ToggleActions {
     }
 
     @MainActor
-    static func help(_ id: ToggleID, controller: SystemController) -> String {
-        if let subtitle = subtitle(id, controller: controller) {
-            return "\(id.title), \(subtitle)"
-        }
-        return id.title
-    }
-
-    @MainActor
     static func trigger(_ id: ToggleID, controller: SystemController) {
         switch id {
         case .wifi: controller.toggleWifi()

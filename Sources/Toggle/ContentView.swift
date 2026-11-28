@@ -70,13 +70,24 @@ struct ContentView: View {
             if isInteractive {
                 PanelWindowSizer(size: panelSize)
                 PanelCorners()
-                PanelOpenNotifier {
-                    guard PanelRefreshPolicy.shouldRefresh(.becameVisible, isInteractive: true) else { return }
-                    controller.refresh()
-                }
+                PanelOpenNotifier(
+                    onOpen: {
+                        panel.notePanelOpened()
+                        guard PanelRefreshPolicy.shouldRefresh(.becameVisible, isInteractive: true) else { return }
+                        controller.refresh()
+                    },
+                    onClose: { panel.notePanelClosed() },
+                    onResignKey: { panel.notePanelResignedKey() },
+                    onHidden: { panel.notePanelHidden() },
+                    onOccluded: { panel.notePanelOccluded() }
+                )
             }
         }
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .onContinuousHover { phase in
+            guard case .active = phase else { return }
+            panel.notePointerLocation(NSEvent.mouseLocation)
+        }
         .focusable(isInteractive)
         .focused($panelFocused)
         .focusEffectDisabled()
@@ -125,7 +136,8 @@ struct ContentView: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(GlassHighlightStyle())
+        .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == .chrome(action)))
+        .modifier(PanelHoverTrack(target: .chrome(action), panel: panel))
         .help(action.accessibilityLabel)
         .accessibilityLabel(action.accessibilityLabel)
         .modifier(CommandShortcut(enabled: isInteractive, key: KeyEquivalent(action.shortcut)))

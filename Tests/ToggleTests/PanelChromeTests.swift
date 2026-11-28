@@ -1,0 +1,561 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Toggle
+
+@MainActor
+final class PanelChromeTests: XCTestCase {
+    func testHoverIdentityClearsOnPanelLifecycle() throws {
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        let events: [(String, () -> Void)] = [
+            ("close", { panel.notePanelClosed() }),
+            ("open", { panel.notePanelOpened() }),
+            ("resign", { panel.notePanelResignedKey() }),
+        ]
+        for (name, event) in events {
+            panel.hover(.tile(.bluetooth))
+            event()
+            XCTAssertNil(panel.hovered, name)
+            panel.hover(.section(.connectivity, 0))
+            event()
+            XCTAssertNil(panel.hovered, name)
+        }
+        panel.hover(.tile(.bluetooth))
+        panel.hover(.tile(.wifi))
+        XCTAssertEqual(panel.hovered, .tile(.wifi))
+        panel.notePanelHidden()
+        XCTAssertNil(panel.hovered)
+        panel.hover(.section(.displayAndSound, 1))
+        panel.notePanelOccluded()
+        XCTAssertNil(panel.hovered)
+    }
+
+    func testPointerMoveArmsOneCellAtATime() throws {
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        panel.notePanelOpened()
+        panel.pointerMoved(over: .tile(.bluetooth), at: CGPoint(x: 4, y: 4))
+        XCTAssertNil(panel.hovered)
+        panel.pointerMoved(over: .tile(.bluetooth), at: CGPoint(x: 9, y: 6))
+        XCTAssertEqual(panel.hovered, .tile(.bluetooth))
+        panel.pointerMoved(over: .tile(.wifi), at: CGPoint(x: 22, y: 6))
+        XCTAssertEqual(panel.hovered, .tile(.wifi))
+        panel.pointerEnded(.tile(.bluetooth))
+        XCTAssertEqual(panel.hovered, .tile(.wifi))
+        panel.pointerEnded(.tile(.wifi))
+        XCTAssertNil(panel.hovered)
+        panel.hover(.tile(.bluetooth))
+        panel.notePanelClosed()
+        panel.pointerMoved(over: .tile(.bluetooth), at: CGPoint(x: 40, y: 8))
+        XCTAssertNil(panel.hovered)
+    }
+
+    func testHoverClearsWhenThePanelWindowChanges() throws {
+        _ = NSApplication.shared
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        let window = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 584),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: HoverResetHarness(panel: panel))
+        host.frame = NSRect(x: 0, y: 0, width: 340, height: 584)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+
+        panel.hover(.tile(.bluetooth))
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        XCTAssertNil(panel.hovered)
+
+        panel.hover(.tile(.bluetooth))
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
+        XCTAssertNil(panel.hovered)
+
+        panel.hover(.tile(.bluetooth))
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        XCTAssertNil(panel.hovered)
+
+        panel.hover(.section(.connectivity, 0))
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        XCTAssertNil(panel.hovered)
+
+        window.orderOut(nil)
+        panel.hover(.section(.connectivity, 0))
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertNil(panel.hovered)
+        host.removeFromSuperview()
+    }
+
+    func testPanelLayersHaveNoShadow() throws {
+        _ = NSApplication.shared
+        let controller = SystemController()
+        for mode in [PanelViewMode.grid, PanelViewMode.list] {
+            let window = borderlessPanel()
+            let panel = TogglePanelModel(defaults: try freshDefaults())
+            panel.viewMode = mode
+            let host = NSHostingView(
+                rootView: ContentView(controller: controller, panel: panel, isInteractive: true)
+            )
+            host.frame = NSRect(x: 0, y: 0, width: 340, height: 584)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.layoutIfNeeded()
+            host.displayIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            var top: NSView? = window.contentView
+            while let parent = top?.superview { top = parent }
+            let root = try XCTUnwrap(top)
+            var sawLayer = false
+            assertNoShadow(root, sawLayer: &sawLayer)
+            XCTAssertTrue(sawLayer)
+            XCTAssertFalse(window.hasShadow)
+            assertNoLabelTooltips(root)
+            host.removeFromSuperview()
+        }
+    }
+
+    func testRestingCellsAndHeadersMatchTheCard() throws {
+        let controller = SystemController()
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            let grid = try render(controller, mode: .grid, scheme: scheme, hovered: nil)
+            try assertCellCornersMatchCard(grid)
+            try assertHeadersMatchCard(grid)
+            let list = try render(controller, mode: .list, scheme: scheme, hovered: nil)
+            try assertHeadersMatchCard(list)
+        }
+    }
+
+    func testHoveredHeaderDoesNotFill() throws {
+        let controller = SystemController()
+        let header = PanelFrameID.header(.connectivity, 0)
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            let rested = try render(controller, mode: .grid, scheme: scheme, hovered: nil)
+            let hovered = try render(
+                controller,
+                mode: .grid,
+                scheme: scheme,
+                hovered: .section(.connectivity, 0)
+            )
+            try assertHoverChangesChevronOnly(rested, hovered, header: header)
+            let restedList = try render(controller, mode: .list, scheme: scheme, hovered: nil)
+            let hoveredList = try render(
+                controller,
+                mode: .list,
+                scheme: scheme,
+                hovered: .section(.connectivity, 0)
+            )
+            try assertRegionMatches(restedList, hoveredList, header: header, chevron: nil)
+        }
+    }
+
+    func testLabelledControlsDoNotDeclareHelp() throws {
+        let root = try sourcesDirectory()
+        let grid = try String(contentsOf: root.appendingPathComponent("GridPanel.swift"), encoding: .utf8)
+        let list = try String(contentsOf: root.appendingPathComponent("ListPanel.swift"), encoding: .utf8)
+        let content = try String(contentsOf: root.appendingPathComponent("ContentView.swift"), encoding: .utf8)
+        XCTAssertFalse(grid.contains(".help("))
+        XCTAssertFalse(list.contains(".help("))
+        XCTAssertFalse(grid.contains("List {"))
+        XCTAssertFalse(list.contains("List {"))
+        XCTAssertFalse(grid.contains("Section {"))
+        XCTAssertFalse(list.contains("Section {"))
+        XCTAssertEqual(content.components(separatedBy: ".help(").count - 1, 2)
+        XCTAssertTrue(content.contains(".help(action.accessibilityLabel)"))
+        XCTAssertTrue(content.contains(".help(title)"))
+        for call in [
+            "notePanelOpened()",
+            "notePanelClosed()",
+            "notePanelResignedKey()",
+            "notePanelHidden()",
+            "notePanelOccluded()",
+        ] {
+            XCTAssertTrue(content.contains(call), call)
+        }
+    }
+
+    private func render(
+        _ controller: SystemController,
+        mode: PanelViewMode,
+        scheme: ColorScheme,
+        hovered: PanelHoverTarget?
+    ) throws -> PanelSnapshot {
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        panel.viewMode = mode
+        if let hovered { panel.hover(hovered) }
+        let store = PanelFrameStore()
+        let root = PanelBitmapHost(controller: controller, panel: panel, store: store, scheme: scheme)
+        let renderer = ImageRenderer(content: root)
+        renderer.scale = 1
+        renderer.isOpaque = false
+        let width: CGFloat = mode == .list ? 320 : 340
+        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+        let image = try XCTUnwrap(renderer.nsImage)
+        XCTAssertGreaterThan(image.size.width, 100)
+        XCTAssertGreaterThan(image.size.height, 100)
+        XCTAssertFalse(store.frames.isEmpty)
+        let tiff = try XCTUnwrap(image.tiffRepresentation)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
+        let scale = CGFloat(rep.pixelsWide) / image.size.width
+        XCTAssertGreaterThan(scale, 0)
+        let flip = try resolvedFlip(rep: rep, scale: scale, frames: store.frames)
+        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: store.frames)
+    }
+
+    private func assertCellCornersMatchCard(_ shot: PanelSnapshot) throws {
+        let cells = shot.frames.filter { $0.key.hasPrefix("cell-") }
+        XCTAssertFalse(cells.isEmpty)
+        for (_, cell) in cells {
+            let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: cell.midX, y: cell.midY), in: shot.frames))
+            let header = try XCTUnwrap(headerFrame(in: card, frames: shot.frames))
+            let reference = try referenceColor(shot, card: card, header: header)
+            for point in [
+                CGPoint(x: cell.minX + 6, y: cell.minY + 6),
+                CGPoint(x: cell.maxX - 6, y: cell.minY + 6),
+            ] {
+                let sample = try XCTUnwrap(shot.color(at: point))
+                XCTAssertLessThanOrEqual(channelDelta(reference, sample), 1)
+            }
+        }
+    }
+
+    private func assertHeadersMatchCard(_ shot: PanelSnapshot) throws {
+        let headers = headerFrames(in: shot.frames)
+        XCTAssertFalse(headers.isEmpty)
+        for (id, header) in headers {
+            let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.midX, y: header.midY), in: shot.frames))
+            let reference = try referenceColor(shot, card: card, header: header)
+            let suffix = String(id.dropFirst("header-".count))
+            var obstacles: [CGRect] = []
+            if let title = shot.frames["header-title-" + suffix] { obstacles.append(title) }
+            if let chevron = shot.frames["chevron-" + suffix] { obstacles.append(chevron) }
+            if let icons = shot.frames["header-icons-" + suffix] { obstacles.append(icons) }
+            let mismatches = mismatchedPoints(
+                in: header,
+                shot: shot,
+                obstacles: obstacles,
+                inflate: 2
+            ) { sample in
+                channelDelta(reference, sample) > 1
+            }
+            XCTAssertGreaterThan(sampledCount(in: header, obstacles: obstacles, inflate: 2), 0, id)
+            XCTAssertTrue(mismatches.isEmpty, "\(id) \(mismatches.prefix(4))")
+        }
+    }
+
+    private func assertHoverChangesChevronOnly(
+        _ rested: PanelSnapshot,
+        _ hovered: PanelSnapshot,
+        header id: String
+    ) throws {
+        let chevron = try XCTUnwrap(rested.frames[PanelFrameID.chevron(.connectivity, 0)])
+        try assertRegionMatches(rested, hovered, header: id, chevron: chevron)
+        let changed = mismatchedPoints(in: chevron, shot: hovered, obstacles: [], inflate: 0) { sample in
+            guard let other = rested.color(at: sample.point) else { return true }
+            return channelDelta(sample.color, other) > 1
+        }
+        XCTAssertFalse(changed.isEmpty)
+    }
+
+    private func assertRegionMatches(
+        _ rested: PanelSnapshot,
+        _ hovered: PanelSnapshot,
+        header id: String,
+        chevron: CGRect?
+    ) throws {
+        let header = try XCTUnwrap(rested.frames[id])
+        let other = try XCTUnwrap(hovered.frames[id])
+        XCTAssertLessThan(abs(header.minX - other.minX), 0.5)
+        XCTAssertLessThan(abs(header.minY - other.minY), 0.5)
+        XCTAssertLessThan(abs(header.width - other.width), 0.5)
+        XCTAssertLessThan(abs(header.height - other.height), 0.5)
+        let obstacles = chevron.map { [$0] } ?? []
+        let mismatches = mismatchedPoints(in: header, shot: hovered, obstacles: obstacles, inflate: 2) { sample in
+            guard let before = rested.color(at: sample.point) else { return true }
+            return channelDelta(before, sample.color) > 1
+        }
+        XCTAssertTrue(mismatches.isEmpty, mismatches.prefix(4).map(\.description).joined(separator: ", "))
+    }
+
+    private func referenceColor(
+        _ shot: PanelSnapshot,
+        card: CGRect,
+        header: CGRect
+    ) throws -> NSColor {
+        let point = CGPoint(x: card.midX, y: header.maxY + 1)
+        XCTAssertTrue(card.contains(point))
+        XCTAssertFalse(header.insetBy(dx: -0.5, dy: -0.5).contains(point))
+        let color = try XCTUnwrap(shot.color(at: point))
+        let neighbor = try XCTUnwrap(shot.color(at: CGPoint(x: point.x + 1, y: point.y)))
+        XCTAssertLessThanOrEqual(channelDelta(color, neighbor), 1)
+        return color
+    }
+
+    private func resolvedFlip(
+        rep: NSBitmapImageRep,
+        scale: CGFloat,
+        frames: [String: CGRect]
+    ) throws -> Bool {
+        let headers = headerFrames(in: frames)
+        let header = try XCTUnwrap(headers.first)
+        let suffix = String(header.key.dropFirst("header-".count))
+        let title = try XCTUnwrap(frames["header-title-" + suffix])
+        let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames))
+        let reference = CGPoint(x: card.midX, y: header.value.maxY + 1)
+        func score(_ flip: Bool) -> CGFloat {
+            let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
+            guard let base = probe.color(at: reference),
+                  let near = probe.color(at: CGPoint(x: reference.x + 1, y: reference.y)),
+                  channelDelta(base, near) <= 1 else { return 0 }
+            var best: CGFloat = 0
+            var x = title.minX + 0.5
+            while x < title.maxX {
+                if let sample = probe.color(at: CGPoint(x: x, y: title.midY)) {
+                    best = max(best, channelDelta(base, sample))
+                }
+                x += 2
+            }
+            return best
+        }
+        let upright = score(false)
+        let flipped = score(true)
+        if upright >= flipped, upright > 8 { return false }
+        if flipped > 8 { return true }
+        XCTFail("could not orient the bitmap")
+        return false
+    }
+
+    private func headerFrames(in frames: [String: CGRect]) -> [(key: String, value: CGRect)] {
+        frames.filter { id, _ in
+            id.hasPrefix("header-") && !id.hasPrefix("header-title-") && !id.hasPrefix("header-icons-")
+        }
+        .map { (key: $0.key, value: $0.value) }
+        .sorted { $0.key < $1.key }
+    }
+
+    private func cardFrame(containing point: CGPoint, in frames: [String: CGRect]) -> CGRect? {
+        frames.first { id, frame in
+            id.hasPrefix("card-") && frame.contains(point)
+        }?.value
+    }
+
+    private func headerFrame(in card: CGRect, frames: [String: CGRect]) -> CGRect? {
+        headerFrames(in: frames)
+            .map(\.value)
+            .filter { card.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+            .min { $0.minY < $1.minY }
+    }
+
+    private func sampledCount(in rect: CGRect, obstacles: [CGRect], inflate: CGFloat) -> Int {
+        var count = 0
+        for point in points(in: rect) where !blocked(point, obstacles: obstacles, inflate: inflate) {
+            count += 1
+        }
+        return count
+    }
+
+    private func mismatchedPoints(
+        in rect: CGRect,
+        shot: PanelSnapshot,
+        obstacles: [CGRect],
+        inflate: CGFloat,
+        differs: (PanelSample) -> Bool
+    ) -> [CGPoint] {
+        var mismatches: [CGPoint] = []
+        for point in points(in: rect) {
+            if blocked(point, obstacles: obstacles, inflate: inflate) { continue }
+            guard let color = shot.color(at: point) else {
+                mismatches.append(point)
+                continue
+            }
+            if differs(PanelSample(point: point, color: color)) {
+                mismatches.append(point)
+                if mismatches.count == 8 { break }
+            }
+        }
+        return mismatches
+    }
+
+    private func points(in rect: CGRect) -> [CGPoint] {
+        let minX = Int(rect.minX.rounded(.up))
+        let maxX = Int(rect.maxX.rounded(.down))
+        let minY = Int(rect.minY.rounded(.up))
+        let maxY = Int(rect.maxY.rounded(.down))
+        guard maxX > minX, maxY > minY else { return [] }
+        var points: [CGPoint] = []
+        for y in minY..<maxY {
+            for x in minX..<maxX {
+                points.append(CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5))
+            }
+        }
+        return points
+    }
+
+    private func blocked(_ point: CGPoint, obstacles: [CGRect], inflate: CGFloat) -> Bool {
+        obstacles.contains { $0.insetBy(dx: -inflate, dy: -inflate).contains(point) }
+    }
+
+    private func channelDelta(_ lhs: NSColor, _ rhs: NSColor) -> CGFloat {
+        guard let left = components(lhs), let right = components(rhs) else { return 255 }
+        return zip(left, right).map { abs($0 - $1) * 255 }.max() ?? 255
+    }
+
+    private func components(_ color: NSColor) -> [CGFloat]? {
+        guard let converted = color.usingColorSpace(.sRGB) else { return nil }
+        return [
+            converted.redComponent,
+            converted.greenComponent,
+            converted.blueComponent,
+            converted.alphaComponent,
+        ]
+    }
+
+    private func borderlessPanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 584),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        return panel
+    }
+
+    private func assertNoShadow(_ view: NSView, sawLayer: inout Bool) {
+        XCTAssertNil(view.shadow)
+        if let layer = view.layer {
+            sawLayer = true
+            assertNoShadow(layer)
+        }
+        for subview in view.subviews {
+            assertNoShadow(subview, sawLayer: &sawLayer)
+        }
+    }
+
+    private func assertNoShadow(_ layer: CALayer) {
+        XCTAssertEqual(layer.shadowOpacity, 0)
+        XCTAssertNil(layer.shadowPath)
+        layer.sublayers?.forEach(assertNoShadow)
+    }
+
+    private func assertNoLabelTooltips(_ view: NSView) {
+        if let tip = view.toolTip {
+            XCTAssertFalse(isLabelTooltip(tip), tip)
+        }
+        view.subviews.forEach(assertNoLabelTooltips)
+    }
+
+    private func isLabelTooltip(_ tip: String) -> Bool {
+        if ToggleSection.allCases.contains(where: { $0.title == tip }) { return true }
+        return ToggleID.allCases.contains { id in
+            tip == id.title || tip == id.gridTitle || tip.hasPrefix("\(id.title),")
+        }
+    }
+
+    private func sourcesDirectory() throws -> URL {
+        var url = URL(fileURLWithPath: #filePath)
+        while url.path != "/" {
+            let candidate = url.appendingPathComponent("Sources/Toggle")
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory),
+               isDirectory.boolValue {
+                return candidate
+            }
+            url.deleteLastPathComponent()
+        }
+        struct MissingSources: Error {}
+        throw MissingSources()
+    }
+
+    private func freshDefaults() throws -> UserDefaults {
+        let suite = "TogglePanelChromeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+}
+
+private struct PanelSample {
+    var point: CGPoint
+    var color: NSColor
+}
+
+private struct PanelSnapshot {
+    var rep: NSBitmapImageRep
+    var scale: CGFloat
+    var flipY: Bool
+    var frames: [String: CGRect]
+
+    func color(at point: CGPoint) -> NSColor? {
+        let px = Int((point.x * scale).rounded(.down))
+        let py = Int((point.y * scale).rounded(.down))
+        guard px >= 0, py >= 0, px < rep.pixelsWide, py < rep.pixelsHigh else { return nil }
+        let y = flipY ? (rep.pixelsHigh - 1 - py) : py
+        guard y >= 0, y < rep.pixelsHigh else { return nil }
+        return rep.colorAt(x: px, y: y)
+    }
+}
+
+private struct PanelBitmapHost: View {
+    @ObservedObject var controller: SystemController
+    @ObservedObject var panel: TogglePanelModel
+    var store: PanelFrameStore
+    var scheme: ColorScheme
+    @AccessibilityFocusState private var focus: PanelTarget?
+
+    var body: some View {
+        let runs = panel.state.sectionRuns(in: panel.state.displayed(using: controller.toggleAvailability))
+        Group {
+            if panel.viewMode == .grid {
+                GridPanel(
+                    controller: controller,
+                    panel: panel,
+                    runs: runs,
+                    isInteractive: false,
+                    blocked: false,
+                    a11yFocus: $focus,
+                    frameStore: store
+                )
+            } else {
+                ListPanel(
+                    controller: controller,
+                    panel: panel,
+                    runs: runs,
+                    isInteractive: false,
+                    blocked: false,
+                    expandedID: nil,
+                    highlight: 0,
+                    a11yFocus: $focus,
+                    onToggleExpand: { _ in },
+                    onPick: { _, _ in },
+                    frameStore: store
+                )
+            }
+        }
+        .padding(12)
+        .frame(width: panel.viewMode == .list ? 320 : 340, alignment: .topLeading)
+        .coordinateSpace(name: PanelFrameSpace.name)
+        .environment(\.colorScheme, scheme)
+        .environment(\.accessibilityReduceTransparency, true)
+        .transaction { $0.disablesAnimations = true }
+    }
+}
+
+private struct HoverResetHarness: View {
+    @ObservedObject var panel: TogglePanelModel
+
+    var body: some View {
+        Color.clear
+            .frame(width: 10, height: 10)
+            .background {
+                PanelOpenNotifier(
+                    onOpen: { panel.notePanelOpened() },
+                    onClose: { panel.notePanelClosed() },
+                    onResignKey: { panel.notePanelResignedKey() },
+                    onHidden: { panel.notePanelHidden() },
+                    onOccluded: { panel.notePanelOccluded() }
+                )
+            }
+    }
+}

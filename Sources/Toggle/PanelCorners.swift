@@ -45,6 +45,20 @@ enum PanelSurface {
         clearBackings(in: content, matching: content.bounds.size)
         clearBackings(in: frame, matching: content.bounds.size, skipping: content)
         clearShadowChain(from: content)
+        clearShadows(in: frame)
+    }
+
+    private static func clearShadows(in view: NSView) {
+        view.shadow = nil
+        if let layer = view.layer {
+            clearLayerTree(layer)
+        }
+        view.subviews.forEach { clearShadows(in: $0) }
+    }
+
+    private static func clearLayerTree(_ layer: CALayer) {
+        clearShadow(on: layer)
+        layer.sublayers?.forEach(clearLayerTree)
     }
 
     private static func clearShadowChain(from view: NSView) {
@@ -130,18 +144,48 @@ struct PanelWindowSizer: NSViewRepresentable {
 
 struct PanelOpenNotifier: NSViewRepresentable {
     var onOpen: () -> Void
+    var onClose: () -> Void
+    var onResignKey: () -> Void
+    var onHidden: () -> Void
+    var onOccluded: () -> Void
 
-    func makeNSView(context: Context) -> Notifier { Notifier(onOpen: onOpen) }
+    func makeNSView(context: Context) -> Notifier {
+        Notifier(
+            onOpen: onOpen,
+            onClose: onClose,
+            onResignKey: onResignKey,
+            onHidden: onHidden,
+            onOccluded: onOccluded
+        )
+    }
 
     func updateNSView(_ view: Notifier, context: Context) {
         view.onOpen = onOpen
+        view.onClose = onClose
+        view.onResignKey = onResignKey
+        view.onHidden = onHidden
+        view.onOccluded = onOccluded
     }
 
     final class Notifier: NSView {
         var onOpen: @MainActor () -> Void
+        var onClose: @MainActor () -> Void
+        var onResignKey: @MainActor () -> Void
+        var onHidden: @MainActor () -> Void
+        var onOccluded: @MainActor () -> Void
 
-        init(onOpen: @escaping @MainActor () -> Void) {
+        init(
+            onOpen: @escaping @MainActor () -> Void,
+            onClose: @escaping @MainActor () -> Void,
+            onResignKey: @escaping @MainActor () -> Void,
+            onHidden: @escaping @MainActor () -> Void,
+            onOccluded: @escaping @MainActor () -> Void
+        ) {
             self.onOpen = onOpen
+            self.onClose = onClose
+            self.onResignKey = onResignKey
+            self.onHidden = onHidden
+            self.onOccluded = onOccluded
             super.init(frame: .zero)
         }
 
@@ -153,17 +197,33 @@ struct PanelOpenNotifier: NSViewRepresentable {
             super.viewDidMoveToWindow()
             NotificationCenter.default.removeObserver(self)
             guard let window else { return }
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(windowBecameKey),
-                name: NSWindow.didBecomeKeyNotification,
-                object: window
-            )
+            observe(NSWindow.didBecomeKeyNotification, #selector(windowBecameKey), window)
+            observe(NSWindow.didResignKeyNotification, #selector(windowResignedKey), window)
+            observe(NSWindow.willCloseNotification, #selector(windowWillClose), window)
+            observe(NSWindow.didChangeOcclusionStateNotification, #selector(windowOcclusionChanged), window)
+        }
+
+        private func observe(_ name: Notification.Name, _ selector: Selector, _ window: NSWindow) {
+            NotificationCenter.default.addObserver(self, selector: selector, name: name, object: window)
         }
 
         @objc private func windowBecameKey() {
+            MainActor.assumeIsolated { onOpen() }
+        }
+
+        @objc private func windowResignedKey() {
+            MainActor.assumeIsolated { onResignKey() }
+        }
+
+        @objc private func windowWillClose() {
+            MainActor.assumeIsolated { onClose() }
+        }
+
+        @objc private func windowOcclusionChanged() {
             MainActor.assumeIsolated {
-                onOpen()
+                guard let window else { return }
+                if !window.isVisible { onHidden() }
+                if !window.occlusionState.contains(.visible) { onOccluded() }
             }
         }
 

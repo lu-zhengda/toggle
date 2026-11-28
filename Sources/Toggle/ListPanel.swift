@@ -11,33 +11,35 @@ struct ListPanel: View {
     var a11yFocus: AccessibilityFocusState<PanelTarget?>.Binding
     var onToggleExpand: (ToggleID) -> Void
     var onPick: (ToggleID, DropdownOption) -> Void
+    var frameStore: PanelFrameStore? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        AdaptiveGlassContainer(spacing: 8) {
-            VStack(spacing: 8) {
-                ForEach(runs) { run in
-                    sectionCard(run)
-                }
+        VStack(spacing: 8) {
+            ForEach(Array(runs.enumerated()), id: \.element.id) { index, run in
+                sectionCard(run, index: index)
             }
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.16, bounce: 0.05), value: expandedID)
     }
 
-    private func sectionCard(_ run: ToggleRun) -> some View {
+    private func sectionCard(_ run: ToggleRun, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(run.section.title.uppercased())
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .reportPanelFrame(PanelFrameID.headerTitle(run.section, index), to: frameStore)
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .reportPanelFrame(PanelFrameID.header(run.section, index), to: frameStore)
             ForEach(run.ids) { id in
                 row(id)
             }
         }
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background { PanelCardBackground(cornerRadius: 18) }
+        .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 
     private func row(_ id: ToggleID) -> some View {
@@ -74,7 +76,8 @@ struct ListPanel: View {
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(GlassHighlightStyle())
+                .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == .tile(id)))
+                .modifier(PanelHoverTrack(target: .tile(id), panel: panel))
                 .disabled(isInteractive && !enabled)
                 .accessibilityLabel(id.title)
                 .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
@@ -120,7 +123,6 @@ struct ListPanel: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
-        .help(ToggleActions.help(id, controller: controller))
         .id(PanelScrollTarget.row(id))
         .accessibilityElement(children: .contain)
         .accessibilityFocused(a11yFocus, equals: .tile(id))

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct GridPanel: View {
@@ -7,15 +8,14 @@ struct GridPanel: View {
     var isInteractive: Bool
     var blocked: Bool
     var a11yFocus: AccessibilityFocusState<PanelTarget?>.Binding
+    var frameStore: PanelFrameStore? = nil
 
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        AdaptiveGlassContainer(spacing: 8) {
-            VStack(spacing: 8) {
-                ForEach(Array(runs.enumerated()), id: \.element.id) { index, run in
-                    sectionCard(run, occurrence: occurrence(at: index))
-                }
+        VStack(spacing: 8) {
+            ForEach(Array(runs.enumerated()), id: \.element.id) { index, run in
+                sectionCard(run, index: index, occurrence: occurrence(at: index))
             }
         }
     }
@@ -25,7 +25,7 @@ struct GridPanel: View {
         return runs.prefix(index).filter { $0.section == section }.count
     }
 
-    private func sectionCard(_ run: ToggleRun, occurrence: Int) -> some View {
+    private func sectionCard(_ run: ToggleRun, index: Int, occurrence: Int) -> some View {
         let collapsed = panel.state.collapsed.contains(run.section)
         return VStack(alignment: .leading, spacing: 8) {
             sectionHeader(run, collapsed: collapsed, occurrence: occurrence)
@@ -43,11 +43,13 @@ struct GridPanel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background { PanelCardBackground(cornerRadius: 20) }
+        .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 
     private func sectionHeader(_ run: ToggleRun, collapsed: Bool, occurrence: Int) -> some View {
-        Button {
+        let target = PanelHoverTarget.section(run.section, occurrence)
+        return Button {
             guard isInteractive else { return }
             panel.toggleCollapsed(run.section)
         } label: {
@@ -55,6 +57,7 @@ struct GridPanel: View {
                 Text(run.section.title.uppercased())
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .reportPanelFrame(PanelFrameID.headerTitle(run.section, occurrence), to: frameStore)
                 Spacer(minLength: 4)
                 if collapsed {
                     HStack(spacing: 8) {
@@ -65,15 +68,23 @@ struct GridPanel: View {
                                 .accessibilityHidden(true)
                         }
                     }
+                    .reportPanelFrame(PanelFrameID.headerIcons(run.section, occurrence), to: frameStore)
                 }
-                QuietChevron(isOpen: !collapsed, pointsUpWhenOpen: false, includesHitArea: false)
-                    .accessibilityHidden(true)
+                QuietChevron(
+                    isOpen: !collapsed,
+                    pointsUpWhenOpen: false,
+                    includesHitArea: false,
+                    emphasized: panel.hovered == target
+                )
+                .accessibilityHidden(true)
+                .reportPanelFrame(PanelFrameID.chevron(run.section, occurrence), to: frameStore)
             }
             .frame(minHeight: 28)
             .contentShape(Rectangle())
+            .reportPanelFrame(PanelFrameID.header(run.section, occurrence), to: frameStore)
         }
-        .buttonStyle(GlassHighlightStyle())
-        .help(run.section.title)
+        .buttonStyle(FlatHeaderStyle())
+        .modifier(PanelHoverTrack(target: target, panel: panel))
         .accessibilityLabel(run.section.title)
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         .accessibilityHint("Shows or hides the section")
@@ -86,6 +97,7 @@ struct GridPanel: View {
         let on = ToggleActions.isOn(id, controller: controller) == true
         let enabled = controller.toggleAvailability.isEnabled(id)
         let lit = on && !id.isMomentary
+        let target = PanelHoverTarget.tile(id)
         return Button {
             guard isInteractive, enabled, !blocked else { return }
             ToggleActions.trigger(id, controller: controller)
@@ -121,11 +133,12 @@ struct GridPanel: View {
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())
+            .reportPanelFrame(PanelFrameID.cell(id), to: frameStore)
         }
-        .buttonStyle(GlassHighlightStyle())
+        .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == target))
+        .modifier(PanelHoverTrack(target: target, panel: panel))
         .disabled(isInteractive && (blocked || !enabled))
         .opacity(enabled ? 1 : 0.4)
-        .help(ToggleActions.help(id, controller: controller))
         .accessibilityLabel(id.title)
         .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
         .accessibilityHint(ToggleActions.accessibilityHint(id))
@@ -137,22 +150,69 @@ struct GridPanel: View {
 }
 
 struct GlassHighlightStyle: ButtonStyle {
+    var hovered: Bool
+
     func makeBody(configuration: Configuration) -> some View {
-        GlassHighlightLabel(configuration: configuration)
+        configuration.label
+            .background {
+                if configuration.isPressed || hovered {
+                    highlight(pressed: configuration.isPressed)
+                }
+            }
+            .focusEffectDisabled()
+    }
+
+    @ViewBuilder
+    private func highlight(pressed: Bool) -> some View {
+        if pressed {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.14))
+        } else {
+            HoverGlassTint()
+        }
     }
 }
 
-private struct GlassHighlightLabel: View {
-    var configuration: ButtonStyleConfiguration
-    @State private var hovering = false
+struct PanelHoverTrack: ViewModifier {
+    var target: PanelHoverTarget
+    var panel: TogglePanelModel
 
-    var body: some View {
-        configuration.label
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : (hovering ? 0.07 : 0)))
+    func body(content: Content) -> some View {
+        content.onContinuousHover { phase in
+            switch phase {
+            case .active:
+                panel.pointerMoved(over: target, at: NSEvent.mouseLocation)
+            case .ended:
+                panel.pointerEnded(target)
             }
-            .onHover { hovering = $0 }
+        }
+    }
+}
+
+private struct FlatHeaderStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.panelHeaderPressed, configuration.isPressed)
             .focusEffectDisabled()
+    }
+}
+
+private struct HoverGlassTint: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        glass(in: shape)
+    }
+
+    @ViewBuilder
+    private func glass(in shape: RoundedRectangle) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            shape.fill(Color.clear).glassEffect(.clear.interactive(), in: shape)
+        } else {
+            shape.fill(Color.white.opacity(0.05))
+        }
+        #else
+        shape.fill(Color.white.opacity(0.05))
+        #endif
     }
 }

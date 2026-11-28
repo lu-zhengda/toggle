@@ -78,19 +78,21 @@ struct AdaptiveGlassModifier<S: InsettableShape>: ViewModifier {
     #endif
 }
 
-struct AdaptiveGlassContainer<Content: View>: View {
-    var spacing: CGFloat = 8
-    @ViewBuilder var content: () -> Content
+struct PanelCardBackground: View {
+    var cornerRadius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: spacing, content: content)
-        } else {
-            content()
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Self.fill(colorScheme))
+    }
+
+    static func fill(_ colorScheme: ColorScheme) -> Color {
+        switch colorScheme {
+        case .dark:
+            Color.white.opacity(0.04)
+        case .light:
+            Color.black.opacity(0.04)
         }
-        #else
-        content()
-        #endif
     }
 }
