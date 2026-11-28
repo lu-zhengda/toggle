@@ -93,6 +93,8 @@ struct PanelCardBackground: View {
             Color.white.opacity(0.04)
         case .light:
             Color.black.opacity(0.04)
+        @unknown default:
+            Color.primary.opacity(0.04)
         }
     }
 }

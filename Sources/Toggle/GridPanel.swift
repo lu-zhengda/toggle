@@ -70,12 +70,7 @@ struct GridPanel: View {
                     }
                     .reportPanelFrame(PanelFrameID.headerIcons(run.section, occurrence), to: frameStore)
                 }
-                QuietChevron(
-                    isOpen: !collapsed,
-                    pointsUpWhenOpen: false,
-                    includesHitArea: false,
-                    emphasized: panel.hovered == target
-                )
+                QuietChevron(isOpen: !collapsed, pointsUpWhenOpen: false, includesHitArea: false, emphasized: panel.hovered == target)
                 .accessibilityHidden(true)
                 .reportPanelFrame(PanelFrameID.chevron(run.section, occurrence), to: frameStore)
             }

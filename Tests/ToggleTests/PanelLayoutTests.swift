@@ -208,7 +208,11 @@ final class PanelLayoutTests: XCTestCase {
         let list = try sourceText("Sources/Toggle/ListPanel.swift")
         let grid = try sourceText("Sources/Toggle/GridPanel.swift")
         XCTAssertTrue(list.contains("QuietChevron(isOpen: expanded)"))
-        XCTAssertTrue(grid.contains("QuietChevron(isOpen: !collapsed, pointsUpWhenOpen: false, includesHitArea: false)"))
+        XCTAssertTrue(
+            grid.contains(
+                "QuietChevron(isOpen: !collapsed, pointsUpWhenOpen: false, includesHitArea: false, emphasized:"
+            )
+        )
         XCTAssertFalse(list.contains("adaptiveGlass(in: Circle())\n        }\n        .buttonStyle"))
         XCTAssertFalse(list.contains("caption2.weight(.bold)"))
         XCTAssertFalse(grid.contains("chevron.right"))
