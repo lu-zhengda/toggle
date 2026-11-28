@@ -342,8 +342,30 @@ final class PanelChromeTests: XCTestCase {
         let flipped = score(true)
         if upright >= flipped, upright > 8 { return false }
         if flipped > 8 { return true }
+        let probe = PanelSnapshot(rep: rep, scale: scale, flipY: false, frames: frames)
+        let origin = probe.color(at: CGPoint(x: 8, y: 8))
+        let middle = probe.color(at: CGPoint(x: title.midX, y: title.midY))
+        var peak: CGFloat = 0
+        var peakAt = CGPoint.zero
+        if let origin {
+            var y: CGFloat = 0
+            while y < CGFloat(rep.pixelsHigh) / scale {
+                var x: CGFloat = 0
+                while x < CGFloat(rep.pixelsWide) / scale {
+                    if let sample = probe.color(at: CGPoint(x: x, y: y)) {
+                        let delta = channelDelta(origin, sample)
+                        if delta > peak {
+                            peak = delta
+                            peakAt = CGPoint(x: x, y: y)
+                        }
+                    }
+                    x += 10
+                }
+                y += 10
+            }
+        }
         XCTFail(
-            "could not orient the bitmap upright \(upright) flipped \(flipped) title \(title) pixels \(rep.pixelsWide)x\(rep.pixelsHigh)"
+            "could not orient upright \(upright) flipped \(flipped) title \(title) origin \(String(describing: components(origin ?? .clear))) middle \(String(describing: components(middle ?? .clear))) peak \(peak) at \(peakAt)"
         )
         return false
     }
