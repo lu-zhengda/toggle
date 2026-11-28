@@ -195,34 +195,18 @@ final class PanelChromeTests: XCTestCase {
             scheme: scheme,
             canvas: CGSize(width: width, height: height)
         )
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: root)
-        host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        let window = NSPanel(
-            contentRect: host.frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        window.layoutIfNeeded()
-        let measured = store.frames
-        host.removeFromSuperview()
-        XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
         let renderer = ImageRenderer(content: root)
         renderer.scale = 1
         renderer.isOpaque = false
         renderer.proposedSize = ProposedViewSize(width: width, height: height)
         let image = try XCTUnwrap(renderer.nsImage)
+        XCTAssertFalse(store.frames.isEmpty, store.frames.keys.sorted().joined(separator: ", "))
         let tiff = try XCTUnwrap(image.tiffRepresentation)
         let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
         let scale = CGFloat(rep.pixelsWide) / image.size.width
         XCTAssertGreaterThan(scale, 0)
-        let flip = try resolvedFlip(rep: rep, scale: scale, frames: measured)
-        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: measured)
+        let flip = try resolvedFlip(rep: rep, scale: scale, frames: store.frames)
+        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: store.frames)
     }
 
     private func assertCellCornersMatchCard(_ shot: PanelSnapshot) throws {
@@ -594,6 +578,7 @@ private struct PanelBitmapHost: View {
         .padding(12)
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .coordinateSpace(name: PanelFrameSpace.name)
+        .resolvePanelFrames(into: store)
         .environment(\.colorScheme, scheme)
         .transaction { $0.disablesAnimations = true }
     }
