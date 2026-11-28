@@ -15,7 +15,8 @@ final class PanelCornersTests: XCTestCase {
         XCTAssertEqual(layer.cornerRadius, 26)
         XCTAssertEqual(layer.cornerCurve, .continuous)
         XCTAssertFalse(layer.masksToBounds)
-        XCTAssertGreaterThan(layer.shadowOpacity, 0)
+        XCTAssertEqual(layer.shadowOpacity, 0)
+        XCTAssertNil(layer.shadowPath)
         XCTAssertFalse(panel.isOpaque)
         XCTAssertFalse(panel.hasShadow)
         XCTAssertEqual(panel.backgroundColor, .clear)
@@ -58,5 +59,67 @@ final class PanelCornersTests: XCTestCase {
         XCTAssertFalse(panel.isOpaque)
         XCTAssertFalse(panel.hasShadow)
         view.removeFromSuperview()
+    }
+
+    @MainActor
+    func testPreparedSurfaceLeavesNoLayerShadow() throws {
+        _ = NSApplication.shared
+        let windows: [NSWindow] = [
+            NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 284, height: 364),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            ),
+            NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 284, height: 364),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            ),
+        ]
+        for window in windows {
+            let content = try XCTUnwrap(window.contentView)
+            let frame = try XCTUnwrap(content.superview)
+            content.wantsLayer = true
+            frame.wantsLayer = true
+            seedShadow(content.layer)
+            seedShadow(frame.layer)
+            seedShadow(frame.layer?.superlayer)
+            PanelSurface.prepare(window)
+            XCTAssertFalse(window.isOpaque)
+            XCTAssertEqual(window.backgroundColor, .clear)
+            XCTAssertFalse(window.hasShadow)
+            assertNoShadow(from: content)
+        }
+    }
+
+    private func seedShadow(_ layer: CALayer?) {
+        layer?.shadowOpacity = 0.28
+        layer?.shadowRadius = 16
+        layer?.shadowOffset = .zero
+        layer?.shadowColor = NSColor.black.cgColor
+        guard let layer else { return }
+        layer.shadowPath = CGPath(rect: layer.bounds, transform: nil)
+    }
+
+    private func assertNoShadow(from content: NSView, file: StaticString = #filePath, line: UInt = #line) {
+        var seenViews = Set<ObjectIdentifier>()
+        var current: NSView? = content
+        var sawLayer = false
+        while let next = current, seenViews.insert(ObjectIdentifier(next)).inserted {
+            if let layer = next.layer {
+                sawLayer = true
+                var seenLayers = Set<ObjectIdentifier>()
+                var ancestor: CALayer? = layer
+                while let parent = ancestor, seenLayers.insert(ObjectIdentifier(parent)).inserted {
+                    XCTAssertEqual(parent.shadowOpacity, 0, file: file, line: line)
+                    XCTAssertNil(parent.shadowPath, file: file, line: line)
+                    ancestor = parent.superlayer
+                }
+            }
+            current = next.superview
+        }
+        XCTAssertTrue(sawLayer, file: file, line: line)
     }
 }

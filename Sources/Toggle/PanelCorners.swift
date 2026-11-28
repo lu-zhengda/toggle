@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// One transparent window surface: radius and shadow live on the same layer.
+/// One transparent window surface with a continuous corner radius.
 struct PanelCorners: NSViewRepresentable {
     func makeNSView(context: Context) -> CornerView { CornerView() }
     func updateNSView(_ view: CornerView, context: Context) {}
@@ -39,22 +39,33 @@ enum PanelSurface {
         layer.cornerCurve = .continuous
         layer.masksToBounds = false
         layer.borderWidth = 0
-        layer.shadowColor = NSColor.black.cgColor
-        layer.shadowOpacity = 0.28
-        layer.shadowRadius = 16
-        layer.shadowOffset = .zero
-        if frame.bounds.width > 1, frame.bounds.height > 1 {
-            layer.shadowPath = CGPath(
-                roundedRect: frame.bounds,
-                cornerWidth: cornerRadius,
-                cornerHeight: cornerRadius,
-                transform: nil
-            )
-        }
+        clearShadow(on: layer)
         guard let content = window.contentView else { return }
         clipToGlass(content)
         clearBackings(in: content, matching: content.bounds.size)
         clearBackings(in: frame, matching: content.bounds.size, skipping: content)
+        clearShadowChain(from: content)
+    }
+
+    private static func clearShadowChain(from view: NSView) {
+        var seenViews = Set<ObjectIdentifier>()
+        var current: NSView? = view
+        while let next = current, seenViews.insert(ObjectIdentifier(next)).inserted {
+            if let layer = next.layer {
+                var seenLayers = Set<ObjectIdentifier>()
+                var ancestor: CALayer? = layer
+                while let parent = ancestor, seenLayers.insert(ObjectIdentifier(parent)).inserted {
+                    clearShadow(on: parent)
+                    ancestor = parent.superlayer
+                }
+            }
+            current = next.superview
+        }
+    }
+
+    private static func clearShadow(on layer: CALayer) {
+        layer.shadowOpacity = 0
+        layer.shadowPath = nil
     }
 
     static func clipToGlass(_ view: NSView) {
