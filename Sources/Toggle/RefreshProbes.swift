@@ -1,3 +1,4 @@
+import CoreAudio
 import Foundation
 
 enum ProbeTiming {
@@ -58,6 +59,30 @@ private actor ProbeSignal<T: Sendable> {
         didTimeout = true
         continuation?.resume(returning: .timedOut)
         continuation = nil
+    }
+}
+
+/// Generation counter for in-flight reads. Bumping a key drops results captured earlier.
+struct ProbeEpoch: Equatable {
+    private var values: [String: Int] = [:]
+
+    func captured(_ key: String) -> Int {
+        values[key] ?? 0
+    }
+
+    mutating func invalidate(_ keys: [String]) {
+        for key in keys {
+            values[key, default: 0] += 1
+        }
+    }
+
+    func accepts(key: String, captured: Int) -> Bool {
+        (values[key] ?? 0) == captured
+    }
+
+    /// An audio-output change also replaces the mute value for the new device.
+    static func keysRetired(byAction key: String) -> [String] {
+        key == "audio" ? [key, "mute"] : [key]
     }
 }
 

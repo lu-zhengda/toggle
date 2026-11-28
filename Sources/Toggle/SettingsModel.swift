@@ -1,5 +1,19 @@
 import Foundation
 
+/// Drops a settings snapshot that started before a newer refresh or edit.
+struct SettingsRefresh: Equatable {
+    private(set) var generation = 0
+
+    mutating func begin() -> Int {
+        generation += 1
+        return generation
+    }
+
+    func accepts(_ generation: Int) -> Bool {
+        self.generation == generation
+    }
+}
+
 struct SettingsProbeResult: Sendable, Equatable {
     var launchEnabled: Bool
     var launchStatus: String?

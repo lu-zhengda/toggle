@@ -114,6 +114,17 @@ final class SettingsPageTests: XCTestCase {
         XCTAssertFalse(UpdateStatusLabel.opensRelease("Up to date (1.5.1)"))
     }
 
+    func testNewerSettingsReadReplacesAnOlderOne() {
+        var refresh = SettingsRefresh()
+        let first = refresh.begin()
+        let edited = refresh.begin()
+        XCTAssertFalse(refresh.accepts(first))
+        XCTAssertTrue(refresh.accepts(edited))
+        let next = refresh.begin()
+        XCTAssertFalse(refresh.accepts(edited))
+        XCTAssertTrue(refresh.accepts(next))
+    }
+
     private func freshDefaults() throws -> UserDefaults {
         let suite = "ToggleSettingsTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

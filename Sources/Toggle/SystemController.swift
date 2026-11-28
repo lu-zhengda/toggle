@@ -129,7 +129,8 @@ final class SystemController: ObservableObject {
     private var keepAwakeWatch: Task<Void, Never>?
     private var refreshGeneration = 0
     private var unsettledProbes = 0
-    private var probeEpoch: [String: Int] = [:]
+    private var probeEpoch = ProbeEpoch()
+    private var settingsRefresh = SettingsRefresh()
     private var feedbackTask: Task<Void, Never>?
     private var airPodsPreferredID: String?
     private(set) var lastAirDropOnMode: String
@@ -189,7 +190,7 @@ final class SystemController: ObservableObject {
         }
         for probe in probes {
             let key = probe.key
-            let epoch = probeEpoch[key] ?? 0
+            let epoch = probeEpoch.captured(key)
             let read = probe.read
             watch(generation: generation, key: key, epoch: epoch, timeoutNanoseconds: timeoutNanoseconds, read: read)
         }
@@ -220,7 +221,7 @@ final class SystemController: ObservableObject {
 
     private func publish(_ finding: RefreshFinding, generation: Int, key: String, epoch: Int) {
         guard generation == refreshGeneration else { return }
-        guard (probeEpoch[key] ?? 0) == epoch else { return }
+        guard probeEpoch.accepts(key: key, captured: epoch) else { return }
         apply(finding)
     }
 
@@ -326,12 +327,14 @@ final class SystemController: ObservableObject {
     // MARK: - Settings
 
     func refreshSettings() {
+        let generation = settingsRefresh.begin()
         Task { @MainActor [weak self] in
             await Task.yield()
             let snapshot = await Task.detached(priority: .userInitiated) {
                 Self.readSettingsSnapshot()
             }.value
-            self?.applySettings(snapshot)
+            guard let self, self.settingsRefresh.accepts(generation) else { return }
+            self.applySettings(snapshot)
         }
     }
 
@@ -366,6 +369,7 @@ final class SystemController: ObservableObject {
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
+        _ = settingsRefresh.begin()
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -480,7 +484,7 @@ final class SystemController: ObservableObject {
     /// Returns false when another action is in flight. A refresh never counts.
     private func beginAction(_ key: String) -> Bool {
         guard PanelInteractivity.acceptsActions(busyCount: busyActions.count) else { return false }
-        probeEpoch[key, default: 0] += 1
+        probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
         busyActions.insert(key)
         return true
     }
@@ -491,6 +495,7 @@ final class SystemController: ObservableObject {
         successMessage: String,
         failureMessage: String
     ) {
+        probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
         busyActions.remove(key)
         showFeedback(
             success ? successMessage : failureMessage,
@@ -897,7 +902,7 @@ final class SystemController: ObservableObject {
         guard let device = airPodsDevices.first(where: { $0.id == id }) else { return }
         if device.isConnected {
             guard PanelInteractivity.acceptsActions(busyCount: busyActions.count) else { return }
-            probeEpoch["airPods", default: 0] += 1
+            probeEpoch.invalidate(["airPods"])
         } else {
             guard beginAction("airPods") else { return }
         }

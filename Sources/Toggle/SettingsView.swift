@@ -101,6 +101,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     viewModePicker
+                    layoutMenu
                     Spacer(minLength: 0)
                 }
                 ScrollView {
@@ -129,6 +130,35 @@ struct SettingsView: View {
         .labelsHidden()
         .frame(width: 120)
         .accessibilityLabel("Default view")
+    }
+
+    private var layoutMenu: some View {
+        Menu {
+            Button("Move Up") { moveSelected(by: -1) }
+                .keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                .disabled(selectedID == nil)
+            Button("Move Down") { moveSelected(by: 1) }
+                .keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                .disabled(selectedID == nil)
+            Divider()
+            Button("Restore Default") { panel.restoreOrderAndVisibility() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Layout")
+    }
+
+    private func moveSelected(by delta: Int) {
+        guard let selectedID else { return }
+        if delta < 0 {
+            panel.moveUp(selectedID)
+        } else {
+            panel.moveDown(selectedID)
+        }
     }
 
     private var orderCard: some View {
@@ -204,6 +234,11 @@ struct SettingsView: View {
             panel.move(source, toIndexOf: id)
             selectedID = source
             return true
+        }
+        .contextMenu {
+            Button("Move Up") { panel.moveUp(id) }
+            Button("Move Down") { panel.moveDown(id) }
+            Button("Restore Default") { panel.restoreOrderAndVisibility() }
         }
         .accessibilityAction(named: "Move up") { panel.moveUp(id) }
         .accessibilityAction(named: "Move down") { panel.moveDown(id) }

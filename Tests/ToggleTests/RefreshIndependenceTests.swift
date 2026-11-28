@@ -28,6 +28,27 @@ final class RefreshIndependenceTests: XCTestCase {
         XCTAssertEqual(late, "late")
     }
 
+    func testFinishedActionDropsReadsCapturedWhileItRan() {
+        var epoch = ProbeEpoch()
+        let before = epoch.captured("bluetooth")
+        epoch.invalidate(ProbeEpoch.keysRetired(byAction: "bluetooth"))
+        let during = epoch.captured("bluetooth")
+        XCTAssertFalse(epoch.accepts(key: "bluetooth", captured: before))
+        epoch.invalidate(ProbeEpoch.keysRetired(byAction: "bluetooth"))
+        XCTAssertFalse(epoch.accepts(key: "bluetooth", captured: during))
+        XCTAssertTrue(epoch.accepts(key: "bluetooth", captured: epoch.captured("bluetooth")))
+    }
+
+    func testAudioChangeDropsMuteReads() {
+        var epoch = ProbeEpoch()
+        let mute = epoch.captured("mute")
+        let audio = epoch.captured("audio")
+        epoch.invalidate(ProbeEpoch.keysRetired(byAction: "audio"))
+        XCTAssertFalse(epoch.accepts(key: "mute", captured: mute))
+        XCTAssertFalse(epoch.accepts(key: "audio", captured: audio))
+        XCTAssertEqual(ProbeEpoch.keysRetired(byAction: "mute"), ["mute"])
+    }
+
     @MainActor
     func testHungProbeLeavesKeepAwakePickLive() async throws {
         let hold = ProbeHold()

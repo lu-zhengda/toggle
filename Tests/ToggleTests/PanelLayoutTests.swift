@@ -211,11 +211,17 @@ final class PanelLayoutTests: XCTestCase {
         let source = try String(contentsOf: settingsSource(), encoding: .utf8)
         XCTAssertTrue(source.contains("title: \"Updates\""))
         XCTAssertFalse(source.contains("Text(\"Updates\")"))
-        XCTAssertTrue(source.contains("title: \"Default view\""))
-        XCTAssertFalse(source.contains("Text(\"Default view\")"))
         XCTAssertTrue(source.contains("Picker(\"Default view\""))
-        XCTAssertTrue(source.contains("title: \"Durations\""))
-        XCTAssertFalse(source.contains("Durations in the Keep Awake menu"))
+        XCTAssertTrue(source.contains(".accessibilityLabel(\"Default view\")"))
+        XCTAssertFalse(source.contains("Text(\"Default view\")"))
+        XCTAssertFalse(source.contains("title: \"Durations\""))
+        XCTAssertFalse(source.contains("Text(\"Durations\")"))
+        XCTAssertTrue(source.contains("Text(\"Keep Awake\")"))
+        XCTAssertTrue(source.contains("Button(\"Move Up\")"))
+        XCTAssertTrue(source.contains("Button(\"Move Down\")"))
+        XCTAssertTrue(source.contains("Button(\"Restore Default\")"))
+        XCTAssertTrue(source.contains(".keyboardShortcut(.upArrow, modifiers: [.option, .command])"))
+        XCTAssertTrue(source.contains(".keyboardShortcut(.downArrow, modifiers: [.option, .command])"))
     }
 
     private func settingsSource() throws -> URL {
