@@ -49,7 +49,19 @@ struct GridPanel: View {
 
     private func sectionHeader(_ run: ToggleRun, collapsed: Bool, occurrence: Int) -> some View {
         let target = PanelHoverTarget.section(run.section, occurrence)
-        return Button {
+        return VStack(spacing: 0) {
+            headerButton(run, collapsed: collapsed, occurrence: occurrence, target: target)
+        }
+        .reportPanelFrame(PanelFrameID.header(run.section, occurrence), to: frameStore)
+    }
+
+    private func headerButton(
+        _ run: ToggleRun,
+        collapsed: Bool,
+        occurrence: Int,
+        target: PanelHoverTarget
+    ) -> some View {
+        Button {
             guard isInteractive else { return }
             panel.toggleCollapsed(run.section)
         } label: {
@@ -78,7 +90,6 @@ struct GridPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(FlatHeaderStyle())
-        .reportPanelFrame(PanelFrameID.header(run.section, occurrence), to: frameStore)
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .accessibilityLabel(run.section.title)
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
@@ -93,7 +104,20 @@ struct GridPanel: View {
         let enabled = controller.toggleAvailability.isEnabled(id)
         let lit = on && !id.isMomentary
         let target = PanelHoverTarget.tile(id)
-        return Button {
+        return VStack(spacing: 0) {
+            tileButton(id, on: on, enabled: enabled, lit: lit, target: target)
+        }
+        .reportPanelFrame(PanelFrameID.cell(id), to: frameStore)
+    }
+
+    private func tileButton(
+        _ id: ToggleID,
+        on: Bool,
+        enabled: Bool,
+        lit: Bool,
+        target: PanelHoverTarget
+    ) -> some View {
+        Button {
             guard isInteractive, enabled, !blocked else { return }
             ToggleActions.trigger(id, controller: controller)
         } label: {
@@ -130,7 +154,6 @@ struct GridPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == target))
-        .reportPanelFrame(PanelFrameID.cell(id), to: frameStore)
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .disabled(isInteractive && (blocked || !enabled))
         .opacity(enabled ? 1 : 0.4)
