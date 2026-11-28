@@ -203,13 +203,14 @@ final class PanelChromeTests: XCTestCase {
         renderer.isOpaque = false
         renderer.proposedSize = ProposedViewSize(width: width, height: height)
         let image = try XCTUnwrap(renderer.nsImage)
-        XCTAssertFalse(store.frames.isEmpty, store.frames.keys.sorted().joined(separator: ", "))
+        let measured = store.localFrames()
+        XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
         let tiff = try XCTUnwrap(image.tiffRepresentation)
         let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
         let scale = CGFloat(rep.pixelsWide) / image.size.width
         XCTAssertGreaterThan(scale, 0)
-        let flip = try resolvedFlip(rep: rep, scale: scale, frames: store.frames)
-        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: store.frames)
+        let flip = try resolvedFlip(rep: rep, scale: scale, frames: measured)
+        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: measured)
     }
 
     private func assertCellCornersMatchCard(_ shot: PanelSnapshot) throws {
@@ -637,7 +638,7 @@ private struct PanelBitmapHost: View {
         .padding(12)
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .coordinateSpace(name: PanelFrameSpace.name)
-        .resolvePanelFrames(into: store)
+        .reportPanelRoot(to: store)
         .environment(\.colorScheme, scheme)
         .transaction { $0.disablesAnimations = true }
     }

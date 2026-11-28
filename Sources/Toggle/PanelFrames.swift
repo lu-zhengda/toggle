@@ -6,15 +6,27 @@ enum PanelFrameSpace {
 
 final class PanelFrameStore {
     private(set) var frames: [String: CGRect] = [:]
+    private(set) var root: CGRect?
 
     func update(_ id: String, _ frame: CGRect) {
         guard frame.width > 1, frame.height > 1 else { return }
         frames[id] = frame
     }
 
-    func replace(_ frames: [String: CGRect]) {
-        for (id, frame) in frames {
-            update(id, frame)
+    func updateRoot(_ frame: CGRect) {
+        guard frame.width > 1, frame.height > 1 else { return }
+        root = frame
+    }
+
+    func localFrames() -> [String: CGRect] {
+        let origin = root?.origin ?? .zero
+        return frames.mapValues { frame in
+            CGRect(
+                x: frame.minX - origin.x,
+                y: frame.minY - origin.y,
+                width: frame.width,
+                height: frame.height
+            )
         }
     }
 }
@@ -41,43 +53,66 @@ enum PanelFrameID {
     static func cell(_ id: ToggleID) -> String { "cell-\(id.rawValue)" }
 }
 
-private struct PanelFrameKey: PreferenceKey {
-    static var defaultValue: [String: Anchor<CGRect>] { [:] }
-
-    static func reduce(
-        value: inout [String: Anchor<CGRect>],
-        nextValue: () -> [String: Anchor<CGRect>]
-    ) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
 extension View {
     @ViewBuilder
     func reportPanelFrame(_ id: String, to store: PanelFrameStore?) -> some View {
-        if store == nil {
-            self
+        if let store {
+            background { PanelFrameReader(id: id, store: store) }
         } else {
-            anchorPreference(key: PanelFrameKey.self, value: .bounds) { [id: $0] }
+            self
         }
     }
 
-    func resolvePanelFrames(into store: PanelFrameStore?) -> some View {
-        overlayPreferenceValue(PanelFrameKey.self) { anchors in
-            GeometryReader { proxy in
-                let frames = anchors.mapValues { proxy[$0] }
-                PanelFrameCommit(frames: frames, store: store)
-            }
+    @ViewBuilder
+    func reportPanelRoot(to store: PanelFrameStore?) -> some View {
+        if let store {
+            background { PanelRootReader(store: store) }
+        } else {
+            self
         }
+    }
+}
+
+private struct PanelFrameReader: View {
+    var id: String
+    var store: PanelFrameStore
+
+    var body: some View {
+        GeometryReader { proxy in
+            PanelFrameCommit(id: id, frame: proxy.frame(in: .global), store: store)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct PanelRootReader: View {
+    var store: PanelFrameStore
+
+    var body: some View {
+        GeometryReader { proxy in
+            PanelRootCommit(frame: proxy.frame(in: .global), store: store)
+        }
+        .allowsHitTesting(false)
     }
 }
 
 private struct PanelFrameCommit: View {
-    var frames: [String: CGRect]
-    var store: PanelFrameStore?
+    var id: String
+    var frame: CGRect
+    var store: PanelFrameStore
 
     var body: some View {
-        let _ = store?.replace(frames)
+        let _ = store.update(id, frame)
+        return Color.clear.allowsHitTesting(false)
+    }
+}
+
+private struct PanelRootCommit: View {
+    var frame: CGRect
+    var store: PanelFrameStore
+
+    var body: some View {
+        let _ = store.updateRoot(frame)
         return Color.clear.allowsHitTesting(false)
     }
 }
