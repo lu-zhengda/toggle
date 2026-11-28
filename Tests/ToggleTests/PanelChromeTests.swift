@@ -237,7 +237,7 @@ final class PanelChromeTests: XCTestCase {
                 obstacles: obstacles,
                 inflate: 2
             ) { sample in
-                channelDelta(reference, sample) > 1
+                channelDelta(reference, sample.color) > 1
             }
             XCTAssertGreaterThan(sampledCount(in: header, obstacles: obstacles, inflate: 2), 0, id)
             XCTAssertTrue(mismatches.isEmpty, "\(id) \(mismatches.prefix(4))")
@@ -275,7 +275,10 @@ final class PanelChromeTests: XCTestCase {
             guard let before = rested.color(at: sample.point) else { return true }
             return channelDelta(before, sample.color) > 1
         }
-        XCTAssertTrue(mismatches.isEmpty, mismatches.prefix(4).map(\.description).joined(separator: ", "))
+        XCTAssertTrue(
+            mismatches.isEmpty,
+            mismatches.prefix(4).map { "\($0.x),\($0.y)" }.joined(separator: ", ")
+        )
     }
 
     private func referenceColor(
@@ -537,7 +540,6 @@ private struct PanelBitmapHost: View {
         .frame(width: panel.viewMode == .list ? 320 : 340, alignment: .topLeading)
         .coordinateSpace(name: PanelFrameSpace.name)
         .environment(\.colorScheme, scheme)
-        .environment(\.accessibilityReduceTransparency, true)
         .transaction { $0.disablesAnimations = true }
     }
 }
