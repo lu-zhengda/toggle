@@ -106,6 +106,7 @@ struct ListPanel: View {
             }
         }
         .help(ToggleActions.help(id, controller: controller))
+        .id(PanelScrollTarget.row(id))
         .accessibilityElement(children: .contain)
         .accessibilityFocused(a11yFocus, equals: .tile(id))
         .focusEffectDisabled()
@@ -165,6 +166,7 @@ struct ListPanel: View {
                     }
                     .contentShape(Rectangle())
                 }
+                .id(PanelScrollTarget.option(id, index: index))
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(option.isSelected ? .isSelected : [])
             }
@@ -173,7 +175,6 @@ struct ListPanel: View {
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
-        .id(PanelScrollTarget.dropdown(id))
     }
 }
 

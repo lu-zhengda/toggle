@@ -8,6 +8,7 @@ struct ContentView: View {
     var maxScrollHeight: CGFloat = 520
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var modeNamespace
     @FocusState private var panelFocused: Bool
@@ -17,6 +18,7 @@ struct ContentView: View {
     @State private var highlight = 0
     @State private var measurement = PanelMeasurement()
     @State private var panelSize = CGSize(width: 340, height: 1)
+    @State private var pendingPick: DeferredPick?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -90,6 +92,12 @@ struct ContentView: View {
             menu = DropdownInteraction()
             measurement = PanelMeasurement()
         }
+        .onChange(of: controller.isRefreshing) { _, _ in
+            deliverPendingPick()
+        }
+        .onChange(of: controller.busyActions) { _, _ in
+            deliverPendingPick()
+        }
         .onChange(of: a11yFocus) { _, newValue in
             if let newValue { current = newValue }
         }
@@ -108,7 +116,7 @@ struct ContentView: View {
     private var gearMenu: some View {
         Menu {
             Button("Settings…") {
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                openSettings()
             }
             .keyboardShortcut(",", modifiers: .command)
             Divider()
@@ -188,7 +196,11 @@ struct ContentView: View {
 
     private var scrollTarget: String? {
         guard panel.viewMode == .list else { return nil }
-        return PanelScrollTarget.visible(expandedID: menu.expandedID)
+        return PanelScrollTarget.visible(
+            expandedID: menu.expandedID,
+            highlight: highlight,
+            focused: current
+        )
     }
 
     private var showsStatus: Bool {
@@ -325,16 +337,38 @@ struct ContentView: View {
 
     private func pick(_ id: ToggleID, _ option: DropdownOption) {
         guard menu.closeForPick(id) else { return }
-        if controller.toggleAvailability.isEnabled(id) {
+        guard controller.toggleAvailability.isEnabled(id) else { return }
+        let request = DeferredPick(id: id, optionID: option.id)
+        pendingPick = PickQueue.stored(request, acceptsActions: acceptsActions)
+        if pendingPick == nil {
             ToggleActions.apply(option, for: id, controller: controller)
         }
         current = .tile(id)
         a11yFocus = .tile(id)
     }
 
+    private var acceptsActions: Bool {
+        ActionGate.accepts(isRefreshing: controller.isRefreshing, busyCount: controller.busyActions.count)
+    }
+
+    private func deliverPendingPick() {
+        guard let pendingPick, acceptsActions else { return }
+        let options = ToggleActions.options(
+            for: pendingPick.id,
+            controller: controller,
+            menuMinutes: panel.state.keepAwakeMenu.menuMinutes
+        )
+        guard let option = options.first(where: { $0.id == pendingPick.optionID }) else {
+            self.pendingPick = nil
+            return
+        }
+        self.pendingPick = nil
+        ToggleActions.apply(option, for: pendingPick.id, controller: controller)
+    }
+
     private func activateFocused() {
         switch current {
-        case .section(let section):
+        case .section(let section, _):
             panel.toggleCollapsed(section)
         case .tile(let id):
             guard controller.toggleAvailability.isEnabled(id), !controlsBlocked else { return }

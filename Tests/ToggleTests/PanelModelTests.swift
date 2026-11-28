@@ -274,16 +274,29 @@ final class PanelModelTests: XCTestCase {
             ToggleRun(section: .connectivity, ids: Array(ToggleID.defaultOrder.prefix(5))),
         ]
         let map = PanelFocusMap.grid(runs: runs, collapsed: [])
-        XCTAssertEqual(map.rows[0], [.section(.connectivity)])
+        XCTAssertEqual(map.rows[0], [.section(.connectivity, 0)])
         XCTAssertEqual(map.rows[1].count, 4)
         XCTAssertEqual(map.rows[2].count, 1)
         let firstTile = map.rows[1][0]
-        XCTAssertEqual(map.moved(nil, direction: .down), .section(.connectivity))
+        XCTAssertEqual(map.moved(nil, direction: .down), .section(.connectivity, 0))
         XCTAssertEqual(map.moved(firstTile, direction: .right), map.rows[1][1])
         XCTAssertEqual(map.moved(map.rows[1][3], direction: .right), map.rows[2][0])
         XCTAssertEqual(map.moved(map.rows[1][1], direction: .down), map.rows[2][0])
         let collapsed = PanelFocusMap.grid(runs: runs, collapsed: [.connectivity])
-        XCTAssertEqual(collapsed.rows, [[.section(.connectivity)]])
+        XCTAssertEqual(collapsed.rows, [[.section(.connectivity, 0)]])
+    }
+
+    func testSplitSectionHeadersKeepTheirOwnArrowPath() {
+        let runs = [
+            ToggleRun(section: .connectivity, ids: [.wifi]),
+            ToggleRun(section: .displayAndSound, ids: [.darkMode]),
+            ToggleRun(section: .connectivity, ids: [.bluetooth]),
+        ]
+        let map = PanelFocusMap.grid(runs: runs, collapsed: [])
+        let secondHeader = PanelTarget.section(.connectivity, 1)
+        XCTAssertEqual(map.rows[0], [.section(.connectivity, 0)])
+        XCTAssertEqual(map.rows[4], [secondHeader])
+        XCTAssertEqual(map.moved(secondHeader, direction: .down), .tile(.bluetooth))
     }
 
     func testListFocusUsesVerticalMovementOnly() {

@@ -13,17 +13,22 @@ struct GridPanel: View {
     var body: some View {
         AdaptiveGlassContainer(spacing: 8) {
             VStack(spacing: 8) {
-                ForEach(runs) { run in
-                    sectionCard(run)
+                ForEach(Array(runs.enumerated()), id: \.element.id) { index, run in
+                    sectionCard(run, occurrence: occurrence(at: index))
                 }
             }
         }
     }
 
-    private func sectionCard(_ run: ToggleRun) -> some View {
+    private func occurrence(at index: Int) -> Int {
+        let section = runs[index].section
+        return runs.prefix(index).filter { $0.section == section }.count
+    }
+
+    private func sectionCard(_ run: ToggleRun, occurrence: Int) -> some View {
         let collapsed = panel.state.collapsed.contains(run.section)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionHeader(run, collapsed: collapsed)
+            sectionHeader(run, collapsed: collapsed, occurrence: occurrence)
             if !collapsed {
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4),
@@ -41,7 +46,7 @@ struct GridPanel: View {
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    private func sectionHeader(_ run: ToggleRun, collapsed: Bool) -> some View {
+    private func sectionHeader(_ run: ToggleRun, collapsed: Bool, occurrence: Int) -> some View {
         Button {
             guard isInteractive else { return }
             panel.toggleCollapsed(run.section)
@@ -73,7 +78,8 @@ struct GridPanel: View {
         .accessibilityLabel(run.section.title)
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         .accessibilityHint("Shows or hides the section")
-        .accessibilityFocused(a11yFocus, equals: .section(run.section))
+        .accessibilityFocused(a11yFocus, equals: .section(run.section, occurrence))
+        .id(PanelScrollTarget.sectionRow(run.section, index: occurrence))
         .focusEffectDisabled()
     }
 
@@ -125,6 +131,7 @@ struct GridPanel: View {
         .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
         .accessibilityHint(ToggleActions.accessibilityHint(id))
         .accessibilityAddTraits(lit ? .isSelected : [])
+        .id(PanelScrollTarget.row(id))
         .accessibilityFocused(a11yFocus, equals: .tile(id))
         .focusEffectDisabled()
     }

@@ -76,13 +76,49 @@ enum PanelRefreshPolicy {
 }
 
 enum PanelScrollTarget {
-    static func dropdown(_ id: ToggleID) -> String {
-        "dropdown-\(id.rawValue)"
+    static func row(_ id: ToggleID) -> String {
+        "row-\(id.rawValue)"
     }
 
-    /// Scroll the whole open menu into view.
-    static func visible(expandedID: ToggleID?) -> String? {
-        expandedID.map(dropdown)
+    static func option(_ id: ToggleID, index: Int) -> String {
+        "option-\(id.rawValue)-\(index)"
+    }
+
+    static func sectionRow(_ section: ToggleSection, index: Int) -> String {
+        "section-\(section.rawValue)-\(index)"
+    }
+
+    /// The open choice, or the focused row, so keyboard movement stays on screen.
+    static func visible(expandedID: ToggleID?, highlight: Int, focused: PanelTarget?) -> String? {
+        if let expandedID {
+            return option(expandedID, index: max(highlight, 0))
+        }
+        switch focused {
+        case .tile(let id):
+            return row(id)
+        case .section(let section, let index):
+            return sectionRow(section, index)
+        case nil:
+            return nil
+        }
+    }
+}
+
+struct DeferredPick: Equatable, Sendable {
+    var id: ToggleID
+    var optionID: String
+}
+
+enum PickQueue {
+    /// A closed menu still keeps the choice until the controller can accept it.
+    static func stored(_ pick: DeferredPick, acceptsActions: Bool) -> DeferredPick? {
+        acceptsActions ? nil : pick
+    }
+}
+
+enum ActionGate {
+    static func accepts(isRefreshing: Bool, busyCount: Int) -> Bool {
+        !isRefreshing && busyCount == 0
     }
 }
 

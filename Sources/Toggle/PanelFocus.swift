@@ -1,7 +1,7 @@
 import Foundation
 
 enum PanelTarget: Hashable, Sendable {
-    case section(ToggleSection)
+    case section(ToggleSection, Int)
     case tile(ToggleID)
 }
 
@@ -22,9 +22,12 @@ struct PanelFocusMap: Equatable, Sendable {
         columns: Int = 4
     ) -> PanelFocusMap {
         var rows: [[PanelTarget]] = []
+        var seen: [ToggleSection: Int] = [:]
         let width = max(1, columns)
         for run in runs {
-            rows.append([.section(run.section)])
+            let occurrence = seen[run.section, default: 0]
+            seen[run.section] = occurrence + 1
+            rows.append([.section(run.section, occurrence)])
             if collapsed.contains(run.section) { continue }
             var index = 0
             while index < run.ids.count {

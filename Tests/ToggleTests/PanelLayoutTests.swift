@@ -40,10 +40,41 @@ final class PanelLayoutTests: XCTestCase {
     }
 
     func testOpenDropdownIsTheScrollTarget() {
-        XCTAssertNil(PanelScrollTarget.visible(expandedID: nil))
-        XCTAssertEqual(PanelScrollTarget.visible(expandedID: .keepAwake), "dropdown-keepAwake")
-        XCTAssertEqual(PanelScrollTarget.visible(expandedID: .airDrop), "dropdown-airDrop")
-        XCTAssertEqual(PanelScrollTarget.visible(expandedID: .mute), "dropdown-mute")
+        XCTAssertNil(PanelScrollTarget.visible(expandedID: nil, highlight: 0, focused: nil))
+        XCTAssertEqual(
+            PanelScrollTarget.visible(expandedID: .keepAwake, highlight: 2, focused: .tile(.wifi)),
+            "option-keepAwake-2"
+        )
+        XCTAssertEqual(
+            PanelScrollTarget.visible(expandedID: nil, highlight: 0, focused: .tile(.mute)),
+            "row-mute"
+        )
+        XCTAssertEqual(
+            PanelScrollTarget.visible(
+                expandedID: nil,
+                highlight: 0,
+                focused: .section(.connectivity, 1)
+            ),
+            "section-connectivity-1"
+        )
+    }
+
+    func testBusyPickIsKeptUntilTheControllerAcceptsIt() {
+        let pick = DeferredPick(id: .mute, optionID: "42")
+        XCTAssertEqual(PickQueue.stored(pick, acceptsActions: false), pick)
+        XCTAssertNil(PickQueue.stored(pick, acceptsActions: true))
+        XCTAssertFalse(ActionGate.accepts(isRefreshing: true, busyCount: 0))
+        XCTAssertFalse(ActionGate.accepts(isRefreshing: false, busyCount: 1))
+        XCTAssertTrue(ActionGate.accepts(isRefreshing: false, busyCount: 0))
+    }
+
+    func testAutomationNeedsEveryTarget() {
+        XCTAssertEqual(AutomationPermission.resolve([0, 0]), AutomationAccess.allowedStatus)
+        XCTAssertEqual(
+            AutomationAccess.from(status: AutomationPermission.resolve([0, AutomationAccess.notPermittedStatus])),
+            .needsApproval
+        )
+        XCTAssertEqual(AutomationPermission.bundleIdentifiers, ["com.apple.systemevents", "com.apple.finder"])
     }
 
     func testPreviewScaleFitsTheWholePanel() {
