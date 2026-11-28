@@ -42,7 +42,7 @@ enum PanelFrameID {
 }
 
 private struct PanelFrameKey: PreferenceKey {
-    static var defaultValue: [String: Anchor<CGRect>] = [:]
+    static var defaultValue: [String: Anchor<CGRect>] { [:] }
 
     static func reduce(
         value: inout [String: Anchor<CGRect>],
