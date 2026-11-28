@@ -181,23 +181,34 @@ final class PanelChromeTests: XCTestCase {
         scheme: ColorScheme,
         hovered: PanelHoverTarget?
     ) throws -> PanelSnapshot {
+        _ = NSApplication.shared
         let panel = TogglePanelModel(defaults: try freshDefaults())
         panel.viewMode = mode
         if let hovered { panel.hover(hovered) }
         let store = PanelFrameStore()
         let root = PanelBitmapHost(controller: controller, panel: panel, store: store, scheme: scheme)
-        let renderer = ImageRenderer(content: root)
-        renderer.scale = 1
-        renderer.isOpaque = false
         let width: CGFloat = mode == .list ? 320 : 340
-        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
-        let image = try XCTUnwrap(renderer.nsImage)
-        XCTAssertGreaterThan(image.size.width, 100)
-        XCTAssertGreaterThan(image.size.height, 100)
-        XCTAssertFalse(store.frames.isEmpty)
-        let tiff = try XCTUnwrap(image.tiffRepresentation)
-        let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
-        let scale = CGFloat(rep.pixelsWide) / image.size.width
+        let height: CGFloat = 1200
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let window = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        host.displayIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(store.frames.isEmpty, store.frames.keys.sorted().joined(separator: ", "))
+        let bounds = host.bounds
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: bounds))
+        host.cacheDisplay(in: bounds, to: rep)
+        host.removeFromSuperview()
+        let scale = CGFloat(rep.pixelsWide) / bounds.width
         XCTAssertGreaterThan(scale, 0)
         let flip = try resolvedFlip(rep: rep, scale: scale, frames: store.frames)
         return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: store.frames)
@@ -301,7 +312,7 @@ final class PanelChromeTests: XCTestCase {
         frames: [String: CGRect]
     ) throws -> Bool {
         let headers = headerFrames(in: frames)
-        let header = try XCTUnwrap(headers.first)
+        let header = try XCTUnwrap(headers.first, frames.keys.sorted().joined(separator: ", "))
         let suffix = String(header.key.dropFirst("header-".count))
         let title = try XCTUnwrap(frames["header-title-" + suffix])
         let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames))
