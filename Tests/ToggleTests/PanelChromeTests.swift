@@ -331,12 +331,17 @@ final class PanelChromeTests: XCTestCase {
             let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
             guard let base = probe.color(at: anchor) else { return 0 }
             var best: CGFloat = 0
-            var x = title.minX + 0.5
-            while x < title.maxX {
-                if let sample = probe.color(at: CGPoint(x: x, y: title.midY)) {
-                    best = max(best, channelDelta(base, sample))
+            let band = header.value.insetBy(dx: 0, dy: -8)
+            var y = band.minY
+            while y < band.maxY {
+                var x = title.minX
+                while x < title.maxX {
+                    if let sample = probe.color(at: CGPoint(x: x + 0.5, y: y + 0.5)) {
+                        best = max(best, channelDelta(base, sample))
+                    }
+                    x += 2
                 }
-                x += 2
+                y += 2
             }
             return best
         }
