@@ -668,18 +668,20 @@ final class SystemController: ObservableObject {
         guard keepAwake, keepAwakeUntil != nil else { return }
         keepAwakeWatch = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, let deadline = self.keepAwakeUntil else { return }
-                guard let delay = KeepAwakeMenu.nextDisplayChange(until: deadline, now: Date()) else {
+                let nanos: UInt64
+                if let controller = self, let deadline = controller.keepAwakeUntil,
+                   let delay = KeepAwakeMenu.nextDisplayChange(until: deadline, now: Date()) {
+                    nanos = UInt64((delay * 1_000_000_000).rounded())
+                } else {
                     return
                 }
-                let nanos = UInt64((delay * 1_000_000_000).rounded())
                 do {
                     try await Task.sleep(nanoseconds: nanos)
                 } catch {
                     return
                 }
-                guard !Task.isCancelled, let self else { return }
-                self.keepAwakeClock = Date()
+                guard !Task.isCancelled, let controller = self else { return }
+                controller.keepAwakeClock = Date()
             }
         }
     }
