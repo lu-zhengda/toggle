@@ -73,6 +73,20 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertNil(PanelChrome.refreshCaption)
     }
 
+    func testListSwitchDisablesWhileAnotherActionIsInFlight() throws {
+        XCTAssertFalse(RowSwitch.showsDisabled(isInteractive: true, blocked: false, available: true))
+        XCTAssertTrue(RowSwitch.showsDisabled(isInteractive: true, blocked: true, available: true))
+        XCTAssertTrue(RowSwitch.showsDisabled(isInteractive: true, blocked: false, available: false))
+        XCTAssertFalse(RowSwitch.showsDisabled(isInteractive: false, blocked: true, available: true))
+        XCTAssertTrue(RowSwitch.acceptsHit(isInteractive: true, blocked: false, available: true))
+        XCTAssertFalse(RowSwitch.acceptsHit(isInteractive: true, blocked: true, available: true))
+        XCTAssertFalse(RowSwitch.acceptsHit(isInteractive: true, blocked: false, available: false))
+        XCTAssertFalse(RowSwitch.acceptsHit(isInteractive: false, blocked: false, available: true))
+        let list = try sourceText("Sources/Toggle/ListPanel.swift")
+        XCTAssertTrue(list.contains("RowSwitch.showsDisabled"))
+        XCTAssertTrue(list.contains("RowSwitch.acceptsHit"))
+    }
+
     func testAutomationNeedsEveryTarget() {
         XCTAssertEqual(AutomationPermission.resolve([0, 0]), AutomationAccess.allowedStatus)
         XCTAssertEqual(

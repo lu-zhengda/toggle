@@ -24,6 +24,7 @@ struct PanelCorners: NSViewRepresentable {
     }
 }
 
+@MainActor
 enum PanelSurface {
     static let cornerRadius: CGFloat = 26
 

@@ -87,14 +87,27 @@ struct ListPanel: View {
                         Toggle(id.title, isOn: Binding(
                             get: { on },
                             set: { newValue in
-                                guard isInteractive, enabled, !blocked, newValue != on else { return }
+                                guard RowSwitch.acceptsHit(
+                                    isInteractive: isInteractive,
+                                    blocked: blocked,
+                                    available: enabled
+                                ), newValue != on else { return }
                                 ToggleActions.trigger(id, controller: controller)
                             }
                         ))
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .labelsHidden()
-                        .disabled(isInteractive && (blocked || !enabled))
+                        .disabled(RowSwitch.showsDisabled(
+                            isInteractive: isInteractive,
+                            blocked: blocked,
+                            available: enabled
+                        ))
+                        .allowsHitTesting(RowSwitch.acceptsHit(
+                            isInteractive: isInteractive,
+                            blocked: blocked,
+                            available: enabled
+                        ))
                         .accessibilityLabel(id.title)
                     }
                 }

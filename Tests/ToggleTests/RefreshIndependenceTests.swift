@@ -99,6 +99,84 @@ final class RefreshIndependenceTests: XCTestCase {
         XCTAssertTrue(controller.keepAwake)
         controller.setKeepAwake(false)
     }
+
+    @MainActor
+    func testReadStartedBeforeAUserChangeDoesNotRestoreTheOldValue() async throws {
+        let hold = ProbeHold()
+        let controller = SystemController()
+        defer { hold.release() }
+        controller.darkMode = true
+        controller.muted = false
+        controller.refresh(
+            probes: [
+                RefreshProbe(key: "darkMode") {
+                    hold.wait()
+                    return .darkMode(false)
+                },
+                RefreshProbe(key: "mute") {
+                    hold.wait()
+                    return .muted(true)
+                },
+            ],
+            timeoutNanoseconds: 1_000_000_000
+        )
+        controller.retireProbes(for: "darkMode")
+        controller.retireProbes(for: "audio")
+        controller.darkMode = true
+        controller.muted = false
+        hold.release()
+        for _ in 0..<50 where !controller.hasLoadedState {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(controller.hasLoadedState)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(controller.darkMode)
+        XCTAssertFalse(controller.muted)
+    }
+
+    func testActionEndRetiresOverlappingReads() throws {
+        let source = try String(contentsOf: controllerSource(), encoding: .utf8)
+        XCTAssertTrue(source.contains("func retireProbes(for key: String)"))
+        XCTAssertTrue(source.contains("self.retireProbes(for: \"lowPower\")"))
+        XCTAssertTrue(source.contains("self.retireProbes(for: \"bluetooth\")"))
+        let lowPower = source.range(of: "self.lowPowerMode = actual")
+        let retire = source.range(of: "self.retireProbes(for: \"lowPower\")")
+        let clear = source.range(of: "self.busyActions.remove(\"lowPower\")")
+        guard let lowPower, let retire, let clear else {
+            XCTFail("low power completion should retire probes before clearing busy")
+            return
+        }
+        XCTAssertLessThan(lowPower.lowerBound, retire.lowerBound)
+        XCTAssertLessThan(retire.lowerBound, clear.lowerBound)
+    }
+
+    @MainActor
+    func testReadStartedAfterTheChangeStillApplies() async throws {
+        let controller = SystemController()
+        controller.darkMode = true
+        controller.retireProbes(for: "darkMode")
+        controller.refresh(
+            probes: [RefreshProbe(key: "darkMode") { .darkMode(false) }],
+            timeoutNanoseconds: 1_000_000_000
+        )
+        for _ in 0..<50 where controller.darkMode {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(controller.darkMode)
+    }
+}
+
+private func controllerSource() throws -> URL {
+    var url = URL(fileURLWithPath: #filePath)
+    while url.path != "/" {
+        let candidate = url.appendingPathComponent("Sources/Toggle/SystemController.swift")
+        if FileManager.default.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+        url.deleteLastPathComponent()
+    }
+    struct MissingController: Error {}
+    throw MissingController()
 }
 
 final class ProbeHold: @unchecked Sendable {

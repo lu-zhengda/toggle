@@ -484,9 +484,15 @@ final class SystemController: ObservableObject {
     /// Returns false when another action is in flight. A refresh never counts.
     private func beginAction(_ key: String) -> Bool {
         guard PanelInteractivity.acceptsActions(busyCount: busyActions.count) else { return false }
-        probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
+        retireProbes(for: key)
         busyActions.insert(key)
         return true
+    }
+
+    /// Drops probe results captured before this edit, including a mute read
+    /// when the edit switches audio output.
+    func retireProbes(for key: String) {
+        probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
     }
 
     private func finishAction(
@@ -495,7 +501,7 @@ final class SystemController: ObservableObject {
         successMessage: String,
         failureMessage: String
     ) {
-        probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
+        retireProbes(for: key)
         busyActions.remove(key)
         showFeedback(
             success ? successMessage : failureMessage,
@@ -829,6 +835,7 @@ final class SystemController: ObservableObject {
                 let summary = await Self.offMain { BluetoothPower.connectedDeviceSummary() }
                 guard let self else { return }
                 guard self.confirmBluetoothOff(summary) else {
+                    self.retireProbes(for: "bluetooth")
                     self.busyActions.remove("bluetooth")
                     return
                 }
@@ -902,7 +909,7 @@ final class SystemController: ObservableObject {
         guard let device = airPodsDevices.first(where: { $0.id == id }) else { return }
         if device.isConnected {
             guard PanelInteractivity.acceptsActions(busyCount: busyActions.count) else { return }
-            probeEpoch.invalidate(["airPods"])
+            retireProbes(for: "airPods")
         } else {
             guard beginAction("airPods") else { return }
         }
@@ -1085,6 +1092,7 @@ final class SystemController: ObservableObject {
             guard let self else { return }
 
             self.lowPowerMode = actual
+            self.retireProbes(for: "lowPower")
             self.busyActions.remove("lowPower")
             switch result {
             case .success where actual == target:

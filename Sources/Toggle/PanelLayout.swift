@@ -131,6 +131,18 @@ enum PanelInteractivity {
     }
 }
 
+enum RowSwitch {
+    /// A quiet refresh leaves the switch usable. Another in-flight action, or an
+    /// unavailable toggle, disables the live control. A preview does not gray it.
+    static func showsDisabled(isInteractive: Bool, blocked: Bool, available: Bool) -> Bool {
+        isInteractive && (blocked || !available)
+    }
+
+    static func acceptsHit(isInteractive: Bool, blocked: Bool, available: Bool) -> Bool {
+        isInteractive && !blocked && available
+    }
+}
+
 enum PanelChrome {
     static let refreshCaption: String? = nil
 }
