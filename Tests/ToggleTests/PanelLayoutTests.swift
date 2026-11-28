@@ -3,6 +3,42 @@ import XCTest
 @testable import Toggle
 
 final class PanelLayoutTests: XCTestCase {
+    func testPickClosesBeforeAnyAwait() {
+        var menu = DropdownInteraction()
+        menu.toggle(.keepAwake)
+        XCTAssertEqual(menu.expandedID, .keepAwake)
+        let closed = menu.closeForPick(.keepAwake)
+        XCTAssertTrue(closed)
+        XCTAssertNil(menu.expandedID)
+        XCTAssertEqual(menu.awaitsBeforeClose, 0)
+        XCTAssertFalse(menu.closeForPick(.keepAwake))
+
+        let sample = DropdownTiming.measure()
+        XCTAssertEqual(sample.awaitsBeforeClose, 0)
+        XCTAssertLessThan(sample.expandNanoseconds, 1_000_000)
+        XCTAssertLessThan(sample.pickNanoseconds, 1_000_000)
+        print(
+            "dropdown timing expand=\(sample.expandNanoseconds)ns pick=\(sample.pickNanoseconds)ns awaits=\(sample.awaitsBeforeClose)"
+        )
+    }
+
+    func testShorterPanelReplacesThePreviousHeight() {
+        var measurement = PanelMeasurement(height: 640)
+        measurement.replace(with: 420)
+        XCTAssertEqual(measurement.height, 420)
+        measurement.replace(with: .nan)
+        XCTAssertEqual(measurement.height, 420)
+        XCTAssertEqual(measurement.viewport(maxHeight: 520), 420)
+        XCTAssertEqual(measurement.viewport(maxHeight: 300), 300)
+    }
+
+    func testPanelRefreshesWhenItOpens() {
+        XCTAssertTrue(PanelRefreshPolicy.shouldRefresh(.appeared, isInteractive: true))
+        XCTAssertTrue(PanelRefreshPolicy.shouldRefresh(.becameVisible, isInteractive: true))
+        XCTAssertFalse(PanelRefreshPolicy.shouldRefresh(.hidden, isInteractive: true))
+        XCTAssertFalse(PanelRefreshPolicy.shouldRefresh(.becameVisible, isInteractive: false))
+    }
+
     func testOpenDropdownIsTheScrollTarget() {
         XCTAssertNil(PanelScrollTarget.visible(expandedID: nil))
         XCTAssertEqual(PanelScrollTarget.visible(expandedID: .keepAwake), "dropdown-keepAwake")

@@ -34,6 +34,8 @@ enum ToggleActions {
         case .hiddenFiles: controller.showHiddenFiles
         case .fileExtensions: controller.showFileExtensions
         case .dockAutohide: controller.dockAutohide
+        case .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
+            nil
         }
     }
 
@@ -61,7 +63,8 @@ enum ToggleActions {
                 indefinite: controller.keepAwake && controller.keepAwakeUntil == nil
             )
         case .bluetooth, .darkMode, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb,
-             .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide:
+             .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
+             .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             return nil
         }
     }
@@ -89,6 +92,7 @@ enum ToggleActions {
 
     static func accessibilityHint(_ id: ToggleID, offersMenu: Bool = false) -> String {
         if offersMenu, id.hasDropdown { return "Shows choices" }
+        if id.isMomentary { return "Performs \(id.title)" }
         if id == .doNotDisturb { return "Toggles Do Not Disturb" }
         return "Toggles \(id.title)"
     }
@@ -126,6 +130,13 @@ enum ToggleActions {
         case .hiddenFiles: controller.toggleHiddenFiles()
         case .fileExtensions: controller.toggleFileExtensions()
         case .dockAutohide: controller.toggleDockAutohide()
+        case .screenSaver: controller.startScreenSaver()
+        case .lockScreen: controller.lockScreen()
+        case .sleepDisplay: controller.sleepDisplay()
+        case .sleepNow: controller.sleepNow()
+        case .clearClipboard: controller.clearClipboard()
+        case .ejectAllDisks: controller.ejectAllDisks()
+        case .emptyTrash: controller.emptyTrash()
         }
     }
 

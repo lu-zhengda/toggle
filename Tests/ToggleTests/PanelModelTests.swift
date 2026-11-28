@@ -2,6 +2,37 @@ import XCTest
 @testable import Toggle
 
 final class PanelModelTests: XCTestCase {
+    func testActionsJoinTheSharedOrderAndCanBeHidden() throws {
+        XCTAssertEqual(ToggleSection.actions.title, "Actions")
+        XCTAssertEqual(
+            ToggleID.actionOrder,
+            [.screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash]
+        )
+        XCTAssertEqual(Array(ToggleID.defaultOrder.suffix(7)), ToggleID.actionOrder)
+        XCTAssertTrue(ToggleID.screenSaver.isMomentary)
+        XCTAssertFalse(ToggleID.wifi.isMomentary)
+        XCTAssertFalse(ToggleID.emptyTrash.hasDropdown)
+
+        var state = TogglePanelState.standard
+        state = state.moving(.emptyTrash, toIndexOf: .wifi).settingVisible(.clearClipboard, false)
+        XCTAssertEqual(state.order.first, .emptyTrash)
+        XCTAssertFalse(state.displayed(using: .all).contains(.clearClipboard))
+        XCTAssertTrue(state.displayed(using: .all).contains(.screenSaver))
+
+        let defaults = try freshDefaults()
+        state.save(to: defaults)
+        let loaded = TogglePanelState.load(from: defaults)
+        XCTAssertEqual(loaded.order.first, .emptyTrash)
+        XCTAssertTrue(loaded.hidden.contains(.clearClipboard))
+        XCTAssertEqual(loaded.sectionRuns(in: loaded.displayed(using: .all)).last?.section, .actions)
+    }
+
+    func testSavedOrderWithoutActionsGainsThemAtTheEnd() {
+        let order = TogglePanelState.sanitizedOrder(["mute", "wifi"])
+        XCTAssertEqual(Array(order.prefix(2)), [.mute, .wifi])
+        XCTAssertEqual(Array(order.suffix(7)), ToggleID.actionOrder)
+    }
+
     func testDefaultOrderCoversEveryToggleOnce() {
         XCTAssertEqual(ToggleID.defaultOrder.count, ToggleID.allCases.count)
         XCTAssertEqual(Set(ToggleID.defaultOrder), Set(ToggleID.allCases))

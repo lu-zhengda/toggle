@@ -120,6 +120,13 @@ extension ToggleID {
         case .hiddenFiles: .system(isOn ? "eye.fill" : "eye.slash")
         case .fileExtensions: .system("doc.badge.ellipsis")
         case .dockAutohide: .system("dock.arrow.down.rectangle")
+        case .screenSaver: .system("display")
+        case .lockScreen: .system("lock.fill")
+        case .sleepDisplay: .system("moon.zzz.fill")
+        case .sleepNow: .system("bed.double.fill")
+        case .clearClipboard: .system("clipboard.fill")
+        case .ejectAllDisks: .system("eject.fill")
+        case .emptyTrash: .system("trash.fill")
         }
     }
 }

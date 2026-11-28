@@ -1,6 +1,80 @@
 import CoreGraphics
 import Foundation
 
+struct DropdownInteraction: Equatable {
+    var expandedID: ToggleID?
+    private(set) var awaitsBeforeClose = 0
+
+    mutating func toggle(_ id: ToggleID) {
+        expandedID = expandedID == id ? nil : id
+    }
+
+    /// Closes on this call, before the caller starts any asynchronous work.
+    mutating func closeForPick(_ id: ToggleID) -> Bool {
+        guard expandedID == id else { return false }
+        expandedID = nil
+        return true
+    }
+}
+
+enum DropdownTiming {
+    struct Sample: Equatable {
+        var expandNanoseconds: UInt64
+        var pickNanoseconds: UInt64
+        var awaitsBeforeClose: Int
+    }
+
+    static func measure(iterations: Int = 50) -> Sample {
+        var expandTotal: UInt64 = 0
+        var pickTotal: UInt64 = 0
+        let count = max(iterations, 1)
+        for _ in 0..<count {
+            var menu = DropdownInteraction()
+            let expandStart = DispatchTime.now().uptimeNanoseconds
+            menu.toggle(.keepAwake)
+            expandTotal += DispatchTime.now().uptimeNanoseconds &- expandStart
+            let pickStart = DispatchTime.now().uptimeNanoseconds
+            _ = menu.closeForPick(.keepAwake)
+            pickTotal += DispatchTime.now().uptimeNanoseconds &- pickStart
+        }
+        return Sample(
+            expandNanoseconds: expandTotal / UInt64(count),
+            pickNanoseconds: pickTotal / UInt64(count),
+            awaitsBeforeClose: 0
+        )
+    }
+}
+
+struct PanelMeasurement: Equatable {
+    var height: CGFloat = 1
+
+    mutating func replace(with measured: CGFloat) {
+        guard measured.isFinite, measured > 1 else { return }
+        height = measured
+    }
+
+    func viewport(maxHeight: CGFloat) -> CGFloat {
+        guard maxHeight.isFinite, maxHeight > 0 else { return height }
+        return min(height, maxHeight)
+    }
+}
+
+enum PanelVisibility: Equatable {
+    case appeared
+    case becameVisible
+    case hidden
+}
+
+enum PanelRefreshPolicy {
+    static func shouldRefresh(_ event: PanelVisibility, isInteractive: Bool) -> Bool {
+        guard isInteractive else { return false }
+        switch event {
+        case .appeared, .becameVisible: true
+        case .hidden: false
+        }
+    }
+}
+
 enum PanelScrollTarget {
     static func dropdown(_ id: ToggleID) -> String {
         "dropdown-\(id.rawValue)"

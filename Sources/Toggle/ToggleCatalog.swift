@@ -12,6 +12,7 @@ enum ToggleSection: String, Codable, CaseIterable, Hashable, Sendable, Identifia
     case displayAndSound
     case focusAndPower
     case finderAndDock
+    case actions
 
     var id: String { rawValue }
 
@@ -21,6 +22,7 @@ enum ToggleSection: String, Codable, CaseIterable, Hashable, Sendable, Identifia
         case .displayAndSound: "Display & Sound"
         case .focusAndPower: "Focus & Power"
         case .finderAndDock: "Finder & Dock"
+        case .actions: "Actions"
         }
     }
 }
@@ -42,15 +44,27 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case hiddenFiles
     case fileExtensions
     case dockAutohide
+    case screenSaver
+    case lockScreen
+    case sleepDisplay
+    case sleepNow
+    case clearClipboard
+    case ejectAllDisks
+    case emptyTrash
 
     var id: String { rawValue }
+
+    static let actionOrder: [ToggleID] = [
+        .screenSaver, .lockScreen, .sleepDisplay, .sleepNow,
+        .clearClipboard, .ejectAllDisks, .emptyTrash,
+    ]
 
     static let defaultOrder: [ToggleID] = [
         .wifi, .bluetooth, .airDrop, .airPods,
         .darkMode, .nightShift, .trueTone, .mute,
         .keepAwake, .lowPowerMode, .doNotDisturb, .stageManager,
         .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
-    ]
+    ] + actionOrder
 
     var section: ToggleSection {
         switch self {
@@ -58,8 +72,12 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
         case .darkMode, .nightShift, .trueTone, .mute: .displayAndSound
         case .keepAwake, .lowPowerMode, .doNotDisturb, .stageManager: .focusAndPower
         case .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide: .finderAndDock
+        case .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
+            .actions
         }
     }
+
+    var isMomentary: Bool { section == .actions }
 
     var title: String {
         switch self {
@@ -79,6 +97,13 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
         case .hiddenFiles: "Hidden Files"
         case .fileExtensions: "File Extensions"
         case .dockAutohide: "Dock Auto-hide"
+        case .screenSaver: "Screen Saver"
+        case .lockScreen: "Lock Screen"
+        case .sleepDisplay: "Sleep Display"
+        case .sleepNow: "Sleep Now"
+        case .clearClipboard: "Clear Clipboard"
+        case .ejectAllDisks: "Eject All Disks"
+        case .emptyTrash: "Empty Trash"
         }
     }
 
@@ -94,7 +119,10 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     var hasDropdown: Bool {
         switch self {
         case .airDrop, .airPods, .keepAwake, .mute: true
-        default: false
+        case .wifi, .bluetooth, .darkMode, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb,
+             .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
+             .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
+            false
         }
     }
 }
@@ -132,7 +160,8 @@ struct ToggleAvailability: Equatable, Sendable {
         case .nightShift: nightShiftAvailable
         case .lowPowerMode: lowPowerModeAvailable
         case .wifi, .airDrop, .darkMode, .trueTone, .mute, .keepAwake, .doNotDisturb,
-             .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide:
+             .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
+             .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             true
         }
     }
