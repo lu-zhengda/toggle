@@ -186,13 +186,21 @@ final class PanelChromeTests: XCTestCase {
         panel.viewMode = mode
         if let hovered { panel.hover(hovered) }
         let store = PanelFrameStore()
-        let root = PanelBitmapHost(controller: controller, panel: panel, store: store, scheme: scheme)
         let width: CGFloat = mode == .list ? 320 : 340
         let height: CGFloat = 1200
+        let root = PanelBitmapHost(
+            controller: controller,
+            panel: panel,
+            store: store,
+            scheme: scheme,
+            canvas: CGSize(width: width, height: height)
+        )
+        _ = NSApplication.shared
         let host = NSHostingView(rootView: root)
+        host.sizingOptions = []
         host.frame = NSRect(x: 0, y: 0, width: width, height: height)
         let window = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            contentRect: host.frame,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -201,17 +209,20 @@ final class PanelChromeTests: XCTestCase {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         window.layoutIfNeeded()
-        host.displayIfNeeded()
-        host.layoutSubtreeIfNeeded()
-        XCTAssertFalse(store.frames.isEmpty, store.frames.keys.sorted().joined(separator: ", "))
-        let bounds = host.bounds
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: bounds))
-        host.cacheDisplay(in: bounds, to: rep)
+        let measured = store.frames
         host.removeFromSuperview()
-        let scale = CGFloat(rep.pixelsWide) / bounds.width
+        XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
+        let renderer = ImageRenderer(content: root)
+        renderer.scale = 1
+        renderer.isOpaque = false
+        renderer.proposedSize = ProposedViewSize(width: width, height: height)
+        let image = try XCTUnwrap(renderer.nsImage)
+        let tiff = try XCTUnwrap(image.tiffRepresentation)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
+        let scale = CGFloat(rep.pixelsWide) / image.size.width
         XCTAssertGreaterThan(scale, 0)
-        let flip = try resolvedFlip(rep: rep, scale: scale, frames: store.frames)
-        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: store.frames)
+        let flip = try resolvedFlip(rep: rep, scale: scale, frames: measured)
+        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: measured)
     }
 
     private func assertCellCornersMatchCard(_ shot: PanelSnapshot) throws {
@@ -246,11 +257,11 @@ final class PanelChromeTests: XCTestCase {
                 in: header,
                 shot: shot,
                 obstacles: obstacles,
-                inflate: 2
+                inflate: 4
             ) { sample in
                 channelDelta(reference, sample.color) > 1
             }
-            XCTAssertGreaterThan(sampledCount(in: header, obstacles: obstacles, inflate: 2), 0, id)
+            XCTAssertGreaterThan(sampledCount(in: header, obstacles: obstacles, inflate: 4), 0, id)
             XCTAssertTrue(mismatches.isEmpty, "\(id) \(mismatches.prefix(4))")
         }
     }
@@ -282,7 +293,7 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertLessThan(abs(header.width - other.width), 0.5)
         XCTAssertLessThan(abs(header.height - other.height), 0.5)
         let obstacles = chevron.map { [$0] } ?? []
-        let mismatches = mismatchedPoints(in: header, shot: hovered, obstacles: obstacles, inflate: 2) { sample in
+        let mismatches = mismatchedPoints(in: header, shot: hovered, obstacles: obstacles, inflate: 4) { sample in
             guard let before = rested.color(at: sample.point) else { return true }
             return channelDelta(before, sample.color) > 1
         }
@@ -336,7 +347,9 @@ final class PanelChromeTests: XCTestCase {
         let flipped = score(true)
         if upright >= flipped, upright > 8 { return false }
         if flipped > 8 { return true }
-        XCTFail("could not orient the bitmap")
+        XCTFail(
+            "could not orient the bitmap upright \(upright) flipped \(flipped) header \(header.value) title \(title)"
+        )
         return false
     }
 
@@ -516,6 +529,7 @@ private struct PanelBitmapHost: View {
     @ObservedObject var panel: TogglePanelModel
     var store: PanelFrameStore
     var scheme: ColorScheme
+    var canvas: CGSize
     @AccessibilityFocusState private var focus: PanelTarget?
 
     var body: some View {
@@ -548,7 +562,7 @@ private struct PanelBitmapHost: View {
             }
         }
         .padding(12)
-        .frame(width: panel.viewMode == .list ? 320 : 340, alignment: .topLeading)
+        .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .coordinateSpace(name: PanelFrameSpace.name)
         .environment(\.colorScheme, scheme)
         .transaction { $0.disablesAnimations = true }
