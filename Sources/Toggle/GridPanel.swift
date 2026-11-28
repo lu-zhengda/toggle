@@ -6,7 +6,6 @@ struct GridPanel: View {
     var runs: [ToggleRun]
     var isInteractive: Bool
     var blocked: Bool
-    var current: PanelTarget?
     var a11yFocus: AccessibilityFocusState<PanelTarget?>.Binding
 
     @Environment(\.colorSchemeContrast) private var contrast
@@ -56,7 +55,7 @@ struct GridPanel: View {
                     HStack(spacing: 8) {
                         ForEach(run.ids) { id in
                             let on = ToggleActions.isOn(id, controller: controller) == true
-                            ToggleGlyph(symbol: id.symbol(isOn: on), size: 11)
+                            ToggleGlyph(symbol: id.symbol(isOn: on), size: 12)
                                 .foregroundStyle(on ? AnyShapeStyle(id.activeTint) : AnyShapeStyle(.secondary))
                                 .accessibilityHidden(true)
                         }
@@ -69,29 +68,30 @@ struct GridPanel: View {
             .frame(minHeight: 28)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassHighlightStyle())
         .help(run.section.title)
         .accessibilityLabel(run.section.title)
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         .accessibilityHint("Shows or hides the section")
         .accessibilityFocused(a11yFocus, equals: .section(run.section))
-        .focusRing(current == .section(run.section))
+        .focusEffectDisabled()
     }
 
     private func tile(_ id: ToggleID) -> some View {
         let on = ToggleActions.isOn(id, controller: controller) == true
         let enabled = controller.toggleAvailability.isEnabled(id)
+        let lit = on && !id.isMomentary
         return Button {
             guard isInteractive, enabled, !blocked else { return }
             ToggleActions.trigger(id, controller: controller)
         } label: {
             VStack(spacing: 4) {
-                ToggleGlyph(symbol: id.symbol(isOn: on), size: 14)
-                    .foregroundStyle(on ? Color.white : Color.primary.opacity(0.75))
+                ToggleGlyph(symbol: id.symbol(isOn: lit), size: 14)
+                    .foregroundStyle(lit ? Color.white : Color.primary)
                     .frame(width: 38, height: 38)
                     .background {
                         Circle().fill(
-                            on
+                            lit
                                 ? AnyShapeStyle(id.activeTint.gradient)
                                 : AnyShapeStyle(Color.primary.opacity(0.09))
                         )
@@ -99,14 +99,14 @@ struct GridPanel: View {
                     .overlay {
                         if contrast == .increased {
                             Circle().strokeBorder(
-                                on ? id.activeTint : Color.primary.opacity(0.55),
-                                lineWidth: on ? 2 : 1
+                                lit ? id.activeTint : Color.primary.opacity(0.55),
+                                lineWidth: lit ? 2 : 1
                             )
                         }
                     }
                     .accessibilityHidden(true)
                 Text(id.gridTitle)
-                    .font(.caption2.weight(on ? .semibold : .regular))
+                    .font(.caption2.weight(lit ? .semibold : .regular))
                     .multilineTextAlignment(.center)
                     .lineLimit(GridTileLabel.lineLimit)
                     .minimumScaleFactor(GridTileLabel.minimumScaleFactor)
@@ -117,34 +117,36 @@ struct GridPanel: View {
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassHighlightStyle())
         .disabled(isInteractive && (blocked || !enabled))
         .opacity(enabled ? 1 : 0.4)
         .help(ToggleActions.help(id, controller: controller))
         .accessibilityLabel(id.title)
         .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
         .accessibilityHint(ToggleActions.accessibilityHint(id))
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityAddTraits(lit ? .isSelected : [])
         .accessibilityFocused(a11yFocus, equals: .tile(id))
-        .focusRing(current == .tile(id))
+        .focusEffectDisabled()
     }
 }
 
-struct FocusRing: ViewModifier {
-    var active: Bool
+struct GlassHighlightStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        GlassHighlightLabel(configuration: configuration)
+    }
+}
 
-    func body(content: Content) -> some View {
-        content.overlay {
-            if active {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
+private struct GlassHighlightLabel: View {
+    var configuration: ButtonStyleConfiguration
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : (hovering ? 0.07 : 0)))
             }
-        }
-    }
-}
-
-extension View {
-    func focusRing(_ active: Bool) -> some View {
-        modifier(FocusRing(active: active))
+            .onHover { hovering = $0 }
+            .focusEffectDisabled()
     }
 }

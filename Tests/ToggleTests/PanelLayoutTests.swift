@@ -46,25 +46,6 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual(PanelScrollTarget.visible(expandedID: .mute), "dropdown-mute")
     }
 
-    func testBottomInsetClearsTheStrip() {
-        XCTAssertEqual(PanelChrome.bottomInset(stripHeight: 44, spacing: 0), 44)
-        XCTAssertEqual(PanelChrome.bottomInset(stripHeight: 44, spacing: 8), 52)
-        XCTAssertEqual(PanelChrome.bottomInset(stripHeight: 0, spacing: 8), 8)
-        XCTAssertEqual(PanelChrome.bottomInset(stripHeight: -12, spacing: -4), 0)
-        XCTAssertEqual(PanelChrome.bottomInset(stripHeight: .nan, spacing: .infinity), 0)
-        XCTAssertEqual(PanelChrome.contentHeight(180), 180)
-        XCTAssertEqual(PanelChrome.contentHeight(-5), 0)
-        XCTAssertEqual(PanelChrome.contentHeight(.nan), 0)
-    }
-
-    func testFittedHeightReservesTheStripAndCapsThePanel() {
-        let inset = PanelChrome.bottomInset(stripHeight: 44, spacing: 8)
-        XCTAssertEqual(inset, 52)
-        XCTAssertEqual(PanelChrome.fittedHeight(content: 200, inset: inset, maxHeight: 520), 252)
-        XCTAssertEqual(PanelChrome.fittedHeight(content: 600, inset: inset, maxHeight: 520), 520)
-        XCTAssertEqual(PanelChrome.fittedHeight(content: 10, inset: inset, maxHeight: 20), 52)
-    }
-
     func testPreviewScaleFitsTheWholePanel() {
         let scale = PanelPreviewLayout.scale(
             natural: CGSize(width: 340, height: 800),

@@ -282,8 +282,7 @@ final class PanelModelTests: XCTestCase {
         XCTAssertEqual(map.moved(map.rows[1][3], direction: .right), map.rows[2][0])
         XCTAssertEqual(map.moved(map.rows[1][1], direction: .down), map.rows[2][0])
         let collapsed = PanelFocusMap.grid(runs: runs, collapsed: [.connectivity])
-        XCTAssertEqual(collapsed.rows[0], [.section(.connectivity)])
-        XCTAssertEqual(collapsed.rows[1].count, QuickAction.allCases.count)
+        XCTAssertEqual(collapsed.rows, [[.section(.connectivity)]])
     }
 
     func testListFocusUsesVerticalMovementOnly() {
@@ -291,7 +290,7 @@ final class PanelModelTests: XCTestCase {
         let map = PanelFocusMap.list(ids: ids)
         XCTAssertEqual(map.moved(.tile(.wifi), direction: .down), .tile(.bluetooth))
         XCTAssertEqual(map.moved(.tile(.wifi), direction: .right), .tile(.wifi))
-        XCTAssertEqual(map.moved(.tile(.bluetooth), direction: .down), .action(.screenSaver))
+        XCTAssertEqual(map.moved(.tile(.bluetooth), direction: .down), .tile(.bluetooth))
     }
 
     @MainActor

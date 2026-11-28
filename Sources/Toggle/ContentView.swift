@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
@@ -12,16 +13,17 @@ struct ContentView: View {
     @FocusState private var panelFocused: Bool
     @AccessibilityFocusState private var a11yFocus: PanelTarget?
     @State private var current: PanelTarget?
-    @State private var expandedID: ToggleID?
+    @State private var menu = DropdownInteraction()
     @State private var highlight = 0
-    @State private var stripInset = PanelChrome.bottomInset(stripHeight: PanelChrome.fallbackStripHeight)
+    @State private var measurement = PanelMeasurement()
+    @State private var panelSize = CGSize(width: 340, height: 1)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
             FittingScroll(
                 maxHeight: maxScrollHeight,
-                bottomInset: stripInset,
+                measurement: $measurement,
                 scrollTarget: scrollTarget
             ) {
                 Group {
@@ -32,7 +34,6 @@ struct ContentView: View {
                             runs: runs,
                             isInteractive: isInteractive,
                             blocked: controlsBlocked,
-                            current: current,
                             a11yFocus: $a11yFocus
                         )
                     } else {
@@ -42,33 +43,13 @@ struct ContentView: View {
                             runs: runs,
                             isInteractive: isInteractive,
                             blocked: controlsBlocked,
-                            current: current,
-                            expandedID: expandedID,
+                            expandedID: menu.expandedID,
                             highlight: highlight,
                             a11yFocus: $a11yFocus,
                             onToggleExpand: toggleExpanded,
                             onPick: pick
                         )
                     }
-                }
-            } bar: {
-                QuickActionStrip(
-                    controller: controller,
-                    isInteractive: isInteractive,
-                    blocked: controlsBlocked,
-                    current: current,
-                    a11yFocus: $a11yFocus
-                )
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: StripHeightKey.self, value: proxy.size.height)
-                    }
-                }
-            }
-            .onPreferenceChange(StripHeightKey.self) { measured in
-                let inset = PanelChrome.bottomInset(stripHeight: measured)
-                if inset > 0, inset != stripInset {
-                    stripInset = inset
                 }
             }
             if showsStatus {
@@ -77,6 +58,22 @@ struct ContentView: View {
         }
         .padding(12)
         .frame(width: panel.viewMode == .list ? 320 : 340)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: PanelSizeKey.self, value: proxy.size)
+            }
+        }
+        .onPreferenceChange(PanelSizeKey.self) { panelSize = $0 }
+        .background {
+            if isInteractive {
+                PanelWindowSizer(size: panelSize)
+                PanelCorners()
+                PanelOpenNotifier {
+                    guard PanelRefreshPolicy.shouldRefresh(.becameVisible, isInteractive: true) else { return }
+                    controller.refresh()
+                }
+            }
+        }
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .focusable(isInteractive)
         .focused($panelFocused)
@@ -85,12 +82,13 @@ struct ContentView: View {
             handle(press)
         }
         .onAppear {
-            guard isInteractive else { return }
+            guard PanelRefreshPolicy.shouldRefresh(.appeared, isInteractive: isInteractive) else { return }
             controller.refresh()
             panelFocused = true
         }
         .onChange(of: panel.viewMode) { _, _ in
-            expandedID = nil
+            menu = DropdownInteraction()
+            measurement = PanelMeasurement()
         }
         .onChange(of: a11yFocus) { _, newValue in
             if let newValue { current = newValue }
@@ -103,24 +101,33 @@ struct ContentView: View {
                 .font(.callout.weight(.semibold))
             Spacer(minLength: 0)
             viewSwitch
-            GlassCircleButton(
-                systemName: "arrow.clockwise",
-                help: "Refresh",
-                disabled: !isInteractive || controller.isRefreshing
-            ) {
-                controller.refresh()
-            }
-            SettingsLink {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
-            }
-            .modifier(GlassCircleButtonStyle())
-            .help("Settings")
-            .accessibilityLabel("Settings")
-            .disabled(!isInteractive)
+            gearMenu
         }
+    }
+
+    private var gearMenu: some View {
+        Menu {
+            Button("Settings…") {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            Divider()
+            Button("Quit Toggle") {
+                NSApp.terminate(nil)
+            }
+            .keyboardShortcut("q", modifiers: .command)
+        } label: {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.borderlessButton)
+        .modifier(GlassCircleButtonStyle())
+        .help("Settings")
+        .accessibilityLabel("Settings")
+        .disabled(!isInteractive)
     }
 
     private var viewSwitch: some View {
@@ -181,7 +188,7 @@ struct ContentView: View {
 
     private var scrollTarget: String? {
         guard panel.viewMode == .list else { return nil }
-        return PanelScrollTarget.visible(expandedID: expandedID)
+        return PanelScrollTarget.visible(expandedID: menu.expandedID)
     }
 
     private var showsStatus: Bool {
@@ -208,7 +215,7 @@ struct ContentView: View {
     }
 
     private var expandedOptions: [DropdownOption] {
-        guard let expandedID else { return [] }
+        guard let expandedID = menu.expandedID else { return [] }
         return ToggleActions.options(
             for: expandedID,
             controller: controller,
@@ -220,29 +227,29 @@ struct ContentView: View {
         guard isInteractive else { return .ignored }
         switch press.key {
         case .upArrow:
-            if expandedID != nil {
+            if menu.expandedID != nil {
                 highlight = MenuKeyboard.highlight(current: highlight, count: expandedOptions.count, delta: -1)
             } else {
                 move(.up)
             }
             return .handled
         case .downArrow:
-            if expandedID != nil {
+            if menu.expandedID != nil {
                 highlight = MenuKeyboard.highlight(current: highlight, count: expandedOptions.count, delta: 1)
             } else {
                 move(.down)
             }
             return .handled
         case .leftArrow:
-            if expandedID != nil {
-                expandedID = nil
+            if menu.expandedID != nil {
+                menu = DropdownInteraction()
                 return .handled
             }
             guard panel.viewMode == .grid else { return .ignored }
             move(.left)
             return .handled
         case .rightArrow:
-            if panel.viewMode == .list, expandedID == nil, let id = focusedTile, id.hasDropdown {
+            if panel.viewMode == .list, menu.expandedID == nil, let id = focusedTile, id.hasDropdown {
                 open(id)
                 return .handled
             }
@@ -250,11 +257,11 @@ struct ContentView: View {
             move(.right)
             return .handled
         case .escape:
-            guard expandedID != nil else { return .ignored }
-            expandedID = nil
+            guard menu.expandedID != nil else { return .ignored }
+            menu = DropdownInteraction()
             return .handled
         case .return:
-            if expandedID != nil {
+            if menu.expandedID != nil {
                 confirmHighlight()
                 return .handled
             }
@@ -265,7 +272,7 @@ struct ContentView: View {
             activateFocused()
             return .handled
         case .space:
-            guard expandedID == nil else { return .ignored }
+            guard menu.expandedID == nil else { return .ignored }
             activateFocused()
             return .handled
         default:
@@ -290,29 +297,37 @@ struct ContentView: View {
             menuMinutes: panel.state.keepAwakeMenu.menuMinutes
         )
         guard !options.isEmpty else { return }
-        expandedID = id
+        if menu.expandedID != id {
+            menu.toggle(id)
+        }
         current = .tile(id)
         highlight = options.firstIndex { $0.isSelected } ?? 0
         a11yFocus = .tile(id)
     }
 
     private func toggleExpanded(_ id: ToggleID) {
-        if expandedID == id {
-            expandedID = nil
-        } else {
-            open(id)
-        }
+        menu.toggle(id)
+        guard menu.expandedID == id else { return }
+        let options = ToggleActions.options(
+            for: id,
+            controller: controller,
+            menuMinutes: panel.state.keepAwakeMenu.menuMinutes
+        )
+        highlight = options.firstIndex { $0.isSelected } ?? 0
+        current = .tile(id)
+        a11yFocus = .tile(id)
     }
 
     private func confirmHighlight() {
-        guard let expandedID, expandedOptions.indices.contains(highlight) else { return }
+        guard let expandedID = menu.expandedID, expandedOptions.indices.contains(highlight) else { return }
         pick(expandedID, expandedOptions[highlight])
     }
 
     private func pick(_ id: ToggleID, _ option: DropdownOption) {
-        guard !controlsBlocked, controller.toggleAvailability.isEnabled(id) else { return }
-        ToggleActions.apply(option, for: id, controller: controller)
-        expandedID = nil
+        guard menu.closeForPick(id) else { return }
+        if controller.toggleAvailability.isEnabled(id) {
+            ToggleActions.apply(option, for: id, controller: controller)
+        }
         current = .tile(id)
         a11yFocus = .tile(id)
     }
@@ -324,9 +339,6 @@ struct ContentView: View {
         case .tile(let id):
             guard controller.toggleAvailability.isEnabled(id), !controlsBlocked else { return }
             ToggleActions.trigger(id, controller: controller)
-        case .action(let action):
-            guard !controlsBlocked else { return }
-            ToggleActions.perform(action, controller: controller)
         case nil:
             current = focusMap.moved(nil, direction: .down)
             a11yFocus = current
@@ -347,48 +359,38 @@ private struct CommandShortcut: ViewModifier {
     }
 }
 
-private struct FittingScroll<Content: View, Bar: View>: View {
+private struct FittingScroll<Content: View>: View {
     var maxHeight: CGFloat
-    var bottomInset: CGFloat
+    @Binding var measurement: PanelMeasurement
     var scrollTarget: String?
     @ViewBuilder var content: () -> Content
-    @ViewBuilder var bar: () -> Bar
-    @State private var contentHeight: CGFloat = 1
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 content()
+                    .fixedSize(horizontal: false, vertical: true)
                     .background {
                         GeometryReader { geo in
                             Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
                         }
                     }
             }
+            .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .scrollClipDisabled(false)
-            .contentMargins(.bottom, bottomInset, for: .scrollContent)
             .onPreferenceChange(ContentHeightKey.self) { measured in
-                let next = PanelChrome.contentHeight(measured)
-                if next > 1, next != contentHeight {
-                    contentHeight = next
+                var next = measurement
+                next.replace(with: measured)
+                if next != measurement {
+                    measurement = next
                 }
             }
-            .frame(
-                height: PanelChrome.fittedHeight(
-                    content: contentHeight,
-                    inset: bottomInset,
-                    maxHeight: maxHeight
-                )
-            )
+            .frame(height: measurement.viewport(maxHeight: maxHeight))
             .task(id: scrollTarget) {
                 guard let scrollTarget else { return }
                 await Task.yield()
                 proxy.scrollTo(scrollTarget, anchor: nil)
             }
-        }
-        .overlay(alignment: .bottom) {
-            bar()
         }
     }
 }
@@ -400,105 +402,12 @@ private struct ContentHeightKey: PreferenceKey {
     }
 }
 
-private struct StripHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-struct QuickActionStrip: View {
-    @ObservedObject var controller: SystemController
-    var isInteractive: Bool
-    var blocked: Bool
-    var current: PanelTarget?
-    var a11yFocus: AccessibilityFocusState<PanelTarget?>.Binding
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(QuickAction.allCases, id: \.self) { action in
-                if action == .more {
-                    moreMenu
-                } else {
-                    actionButton(action)
-                }
-            }
+private struct PanelSizeKey: PreferenceKey {
+    static let defaultValue = CGSize(width: 340, height: 1)
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next.height > 1 {
+            value = next
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .adaptiveGlass(in: Capsule())
-    }
-
-    private func actionButton(_ action: QuickAction) -> some View {
-        Button {
-            guard isInteractive, !blocked else { return }
-            ToggleActions.perform(action, controller: controller)
-        } label: {
-            actionLabel(action)
-        }
-        .buttonStyle(.plain)
-        .disabled(isInteractive && blocked)
-        .help(action.title)
-        .accessibilityLabel(action.title)
-        .accessibilityFocused(a11yFocus, equals: .action(action))
-        .focusRing(current == .action(action))
-    }
-
-    private func actionLabel(_ action: QuickAction) -> some View {
-        VStack(spacing: 1) {
-            Image(systemName: action.systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.primary)
-            Text(action.title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, minHeight: 28)
-        .contentShape(Rectangle())
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Button {
-                controller.sleepNow()
-            } label: {
-                Label("Sleep Now", systemImage: "bed.double.fill")
-            }
-            Button {
-                controller.clearClipboard()
-            } label: {
-                Label("Clear Clipboard", systemImage: "clipboard.fill")
-            }
-            Button {
-                controller.ejectAllDisks()
-            } label: {
-                Label("Eject All Disks", systemImage: "eject.fill")
-            }
-            Button(role: .destructive) {
-                controller.emptyTrash()
-            } label: {
-                Label("Empty Trash", systemImage: "trash.fill")
-            }
-            Divider()
-            Button {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                Label("Quit Toggle", systemImage: "power")
-            }
-        } label: {
-            actionLabel(.more)
-        }
-        .menuIndicator(.hidden)
-        .menuStyle(.borderlessButton)
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-        .disabled(isInteractive && blocked)
-        .help("More")
-        .accessibilityLabel("More")
-        .accessibilityHint("Opens sleep, clipboard, disk, trash, and quit")
-        .accessibilityFocused(a11yFocus, equals: .action(.more))
-        .focusRing(current == .action(.more))
     }
 }

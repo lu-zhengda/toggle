@@ -8,7 +8,6 @@ struct ToggleApp: App {
     var body: some Scene {
         MenuBarExtra {
             ContentView(controller: controller, panel: panel)
-                .background(PanelCorners())
         } label: {
             menuBarImage
                 .accessibilityLabel(menuBarAccessibilityLabel)

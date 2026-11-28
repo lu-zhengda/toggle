@@ -82,7 +82,7 @@ enum ToggleActions {
                 indefinite: controller.keepAwake && controller.keepAwakeUntil == nil
             )
         }
-        if id == .doNotDisturb { return "Action" }
+        if id == .doNotDisturb || id.isMomentary { return "Action" }
         if let subtitle = subtitle(id, controller: controller), id == .airDrop || id == .mute || id == .wifi || id == .airPods {
             let state = isOn(id, controller: controller) == true ? "On" : "Off"
             return "\(state), \(subtitle)"
@@ -192,16 +192,6 @@ enum ToggleActions {
             }
         default:
             break
-        }
-    }
-
-    @MainActor
-    static func perform(_ action: QuickAction, controller: SystemController) {
-        switch action {
-        case .screenSaver: controller.startScreenSaver()
-        case .lockScreen: controller.lockScreen()
-        case .sleepDisplay: controller.sleepDisplay()
-        case .more: break
         }
     }
 }

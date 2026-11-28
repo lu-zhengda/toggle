@@ -100,8 +100,8 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   unsupported systems can degrade gracefully.
 - `Sources/Toggle/`
   - `ToggleApp.swift` — `@main`, the `MenuBarExtra` scene.
-  - `ContentView.swift` — menu bar panel: header, grid or list, quick actions.
-  - `SettingsView.swift` — settings sidebar.
+  - `ContentView.swift` — menu bar panel: header, grid or list, including the Actions section.
+  - `SettingsView.swift` — Toggles and General settings.
   - `ToggleCatalog.swift`, `TogglePanelModel.swift` — view mode, order, and visibility.
   - `SystemController.swift` — `@MainActor ObservableObject` holding all switch
     state (`@Published`) and performing every action.

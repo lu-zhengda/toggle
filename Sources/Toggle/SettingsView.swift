@@ -1,31 +1,15 @@
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
-    case general
     case toggles
-    case keepAwake
-    case permissions
-    case about
+    case general
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .general: "General"
         case .toggles: "Toggles"
-        case .keepAwake: "Keep Awake"
-        case .permissions: "Permissions"
-        case .about: "About"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .general: "gearshape"
-        case .toggles: "switch.2"
-        case .keepAwake: "cup.and.saucer"
-        case .permissions: "hand.raised"
-        case .about: "info.circle"
+        case .general: "General"
         }
     }
 }
@@ -33,34 +17,30 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
-    @State private var page: SettingsPage? = .toggles
+    @State private var page: SettingsPage = .toggles
     @State private var selectedID: ToggleID?
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $page) {
+        VStack(alignment: .leading, spacing: 16) {
+            Picker("Page", selection: $page) {
                 ForEach(SettingsPage.allCases) { item in
-                    Label(item.title, systemImage: item.symbol)
-                        .tag(item)
+                    Text(item.title).tag(item)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 168, ideal: 188, max: 220)
-            .navigationTitle("Toggle")
-        } detail: {
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 240)
+            .accessibilityLabel("Settings page")
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    detail
-                }
-                .padding(20)
-                .frame(maxWidth: 980, alignment: .leading)
+                detail
+                    .frame(maxWidth: 980, alignment: .leading)
             }
-            .navigationTitle(selectedPage.title)
+            .scrollIndicators(.hidden)
         }
-        .frame(minWidth: 920, minHeight: 560)
+        .padding(20)
+        .frame(minWidth: 880, minHeight: 560)
+        .navigationTitle("Toggle")
         .onAppear(perform: refresh)
-        .onChange(of: page) { _, newValue in
-            if newValue == nil { page = .toggles }
-        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
         }
@@ -68,16 +48,22 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var detail: some View {
-        switch selectedPage {
+        switch page {
         case .general: generalPage
         case .toggles: togglesPage
-        case .keepAwake: keepAwakePage
-        case .permissions: permissionsPage
-        case .about: aboutPage
         }
     }
 
     private var generalPage: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            updatesSection
+            keepAwakePage
+            permissionsPage
+            aboutPage
+        }
+    }
+
+    private var updatesSection: some View {
         SettingsGroup(title: "Updates") {
             settingsRow {
                 if let status = controller.updateStatus {
@@ -249,11 +235,6 @@ struct SettingsView: View {
                 Text(controller.appVersionLabel)
                     .foregroundStyle(.secondary)
             }
-            settingsRow {
-                Text("Quit")
-                Spacer(minLength: 8)
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-            }
         }
     }
 
@@ -300,8 +281,6 @@ struct SettingsView: View {
         .accessibilityAction(named: "Move up") { panel.moveUp(id) }
         .accessibilityAction(named: "Move down") { panel.moveDown(id) }
     }
-
-    private var selectedPage: SettingsPage { page ?? .toggles }
 
     private var viewMode: Binding<PanelViewMode> {
         Binding(

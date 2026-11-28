@@ -6,7 +6,6 @@ struct ListPanel: View {
     var runs: [ToggleRun]
     var isInteractive: Bool
     var blocked: Bool
-    var current: PanelTarget?
     var expandedID: ToggleID?
     var highlight: Int
     var a11yFocus: AccessibilityFocusState<PanelTarget?>.Binding
@@ -23,7 +22,7 @@ struct ListPanel: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.2), value: expandedID)
+        .animation(reduceMotion ? nil : .spring(duration: 0.16, bounce: 0.05), value: expandedID)
     }
 
     private func sectionCard(_ run: ToggleRun) -> some View {
@@ -75,8 +74,8 @@ struct ListPanel: View {
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .disabled(isInteractive && (blocked || !enabled))
+                .buttonStyle(GlassHighlightStyle())
+                .disabled(isInteractive && !enabled)
                 .accessibilityLabel(id.title)
                 .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
                 .accessibilityHint(ToggleActions.accessibilityHint(id, offersMenu: id.hasDropdown))
@@ -109,7 +108,7 @@ struct ListPanel: View {
         .help(ToggleActions.help(id, controller: controller))
         .accessibilityElement(children: .contain)
         .accessibilityFocused(a11yFocus, equals: .tile(id))
-        .focusRing(current == .tile(id))
+        .focusEffectDisabled()
         .modifier(OptionsAction(enabled: id.hasDropdown) { onToggleExpand(id) })
     }
 
@@ -123,7 +122,7 @@ struct ListPanel: View {
 
     private func chevron(_ id: ToggleID, expanded: Bool) -> some View {
         Button {
-            guard isInteractive, !blocked else { return }
+            guard isInteractive else { return }
             onToggleExpand(id)
         } label: {
             Image(systemName: "chevron.down")
@@ -132,8 +131,7 @@ struct ListPanel: View {
                 .frame(width: 28, height: 28)
                 .adaptiveGlass(in: Circle())
         }
-        .buttonStyle(.plain)
-        .disabled(isInteractive && blocked)
+        .buttonStyle(GlassHighlightStyle())
         .accessibilityLabel("Options")
         .accessibilityHint("Shows choices for \(id.title)")
     }
@@ -168,7 +166,6 @@ struct ListPanel: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isInteractive && blocked)
                 .accessibilityAddTraits(option.isSelected ? .isSelected : [])
             }
         }

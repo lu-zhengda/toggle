@@ -1,34 +1,8 @@
 import Foundation
 
-enum QuickAction: String, CaseIterable, Hashable, Sendable {
-    case screenSaver
-    case lockScreen
-    case sleepDisplay
-    case more
-
-    var title: String {
-        switch self {
-        case .screenSaver: "Screen Saver"
-        case .lockScreen: "Lock Screen"
-        case .sleepDisplay: "Sleep Display"
-        case .more: "More"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .screenSaver: "display"
-        case .lockScreen: "lock.fill"
-        case .sleepDisplay: "moon.zzz.fill"
-        case .more: "ellipsis"
-        }
-    }
-}
-
 enum PanelTarget: Hashable, Sendable {
     case section(ToggleSection)
     case tile(ToggleID)
-    case action(QuickAction)
 }
 
 enum FocusDirection: Sendable {
@@ -59,14 +33,11 @@ struct PanelFocusMap: Equatable, Sendable {
                 index = end
             }
         }
-        rows.append(QuickAction.allCases.map { .action($0) })
         return PanelFocusMap(rows: rows, allowsHorizontal: true)
     }
 
     static func list(ids: [ToggleID]) -> PanelFocusMap {
-        let tileRows = ids.map { [PanelTarget.tile($0)] }
-        let actionRows = QuickAction.allCases.map { [PanelTarget.action($0)] }
-        return PanelFocusMap(rows: tileRows + actionRows, allowsHorizontal: false)
+        PanelFocusMap(rows: ids.map { [.tile($0)] }, allowsHorizontal: false)
     }
 
     func moved(_ current: PanelTarget?, direction: FocusDirection) -> PanelTarget? {
