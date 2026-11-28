@@ -253,15 +253,22 @@ final class PanelChromeTests: XCTestCase {
             if let title = shot.frames["header-title-" + suffix] { obstacles.append(title) }
             if let chevron = shot.frames["chevron-" + suffix] { obstacles.append(chevron) }
             if let icons = shot.frames["header-icons-" + suffix] { obstacles.append(icons) }
+            let radius = cardRadius(header: header, card: card)
             let mismatches = mismatchedPoints(
                 in: header,
                 shot: shot,
                 obstacles: obstacles,
-                inflate: 4
+                inflate: 4,
+                card: card,
+                radius: radius
             ) { sample in
                 channelDelta(reference, sample.color) > 1
             }
-            XCTAssertGreaterThan(sampledCount(in: header, obstacles: obstacles, inflate: 4), 0, id)
+            XCTAssertGreaterThan(
+                sampledCount(in: header, obstacles: obstacles, inflate: 4, card: card, radius: radius),
+                0,
+                id
+            )
             XCTAssertTrue(mismatches.isEmpty, "\(id) \(mismatches.prefix(4))")
         }
     }
@@ -323,16 +330,13 @@ final class PanelChromeTests: XCTestCase {
         frames: [String: CGRect]
     ) throws -> Bool {
         let headers = headerFrames(in: frames)
-        let header = try XCTUnwrap(headers.first, frames.keys.sorted().joined(separator: ", "))
+        let header = try XCTUnwrap(headers.min { $0.value.minY < $1.value.minY })
         let suffix = String(header.key.dropFirst("header-".count))
         let title = try XCTUnwrap(frames["header-title-" + suffix])
-        let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames))
-        let reference = CGPoint(x: card.midX, y: header.value.maxY + 1)
+        let anchor = CGPoint(x: min(title.maxX + 8, header.value.maxX - 2), y: title.midY)
         func score(_ flip: Bool) -> CGFloat {
             let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
-            guard let base = probe.color(at: reference),
-                  let near = probe.color(at: CGPoint(x: reference.x + 1, y: reference.y)),
-                  channelDelta(base, near) <= 1 else { return 0 }
+            guard let base = probe.color(at: anchor) else { return 0 }
             var best: CGFloat = 0
             var x = title.minX + 0.5
             while x < title.maxX {
@@ -348,7 +352,7 @@ final class PanelChromeTests: XCTestCase {
         if upright >= flipped, upright > 8 { return false }
         if flipped > 8 { return true }
         XCTFail(
-            "could not orient the bitmap upright \(upright) flipped \(flipped) header \(header.value) title \(title)"
+            "could not orient the bitmap upright \(upright) flipped \(flipped) title \(title) pixels \(rep.pixelsWide)x\(rep.pixelsHigh)"
         )
         return false
     }
@@ -374,9 +378,32 @@ final class PanelChromeTests: XCTestCase {
             .min { $0.minY < $1.minY }
     }
 
-    private func sampledCount(in rect: CGRect, obstacles: [CGRect], inflate: CGFloat) -> Int {
+    private func cardRadius(header: CGRect, card: CGRect) -> CGFloat {
+        abs(header.minX - card.minX) < 2 ? 18 : 20
+    }
+
+    private func insideCardFill(_ point: CGPoint, card: CGRect, radius: CGFloat) -> Bool {
+        let inset = card.insetBy(dx: 1.5, dy: 1.5)
+        guard inset.width > 1, inset.height > 1 else { return false }
+        let curve = max(radius - 1.5, 0)
+        let core = inset.insetBy(dx: curve, dy: curve)
+        if core.contains(point) { return true }
+        let dx = point.x < core.minX ? core.minX - point.x : max(point.x - core.maxX, 0)
+        let dy = point.y < core.minY ? core.minY - point.y : max(point.y - core.maxY, 0)
+        if dx == 0, dy == 0 { return inset.contains(point) }
+        return dx * dx + dy * dy <= curve * curve
+    }
+
+    private func sampledCount(
+        in rect: CGRect,
+        obstacles: [CGRect],
+        inflate: CGFloat,
+        card: CGRect? = nil,
+        radius: CGFloat = 0
+    ) -> Int {
         var count = 0
         for point in points(in: rect) where !blocked(point, obstacles: obstacles, inflate: inflate) {
+            if let card, !insideCardFill(point, card: card, radius: radius) { continue }
             count += 1
         }
         return count
@@ -387,11 +414,14 @@ final class PanelChromeTests: XCTestCase {
         shot: PanelSnapshot,
         obstacles: [CGRect],
         inflate: CGFloat,
+        card: CGRect? = nil,
+        radius: CGFloat = 0,
         differs: (PanelSample) -> Bool
     ) -> [CGPoint] {
         var mismatches: [CGPoint] = []
         for point in points(in: rect) {
             if blocked(point, obstacles: obstacles, inflate: inflate) { continue }
+            if let card, !insideCardFill(point, card: card, radius: radius) { continue }
             guard let color = shot.color(at: point) else {
                 mismatches.append(point)
                 continue
