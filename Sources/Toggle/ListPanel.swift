@@ -79,7 +79,7 @@ struct ListPanel: View {
                 .disabled(isInteractive && (blocked || !enabled))
                 .accessibilityLabel(id.title)
                 .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
-                .accessibilityHint(ToggleActions.accessibilityHint(id))
+                .accessibilityHint(ToggleActions.accessibilityHint(id, offersMenu: id.hasDropdown))
                 if id.hasDropdown {
                     chevron(id, expanded: expanded)
                 }
@@ -94,6 +94,7 @@ struct ListPanel: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .labelsHidden()
+                    .disabled(isInteractive && (blocked || !enabled))
                     .accessibilityLabel(id.title)
                 }
             }
@@ -132,6 +133,7 @@ struct ListPanel: View {
                 .adaptiveGlass(in: Circle())
         }
         .buttonStyle(.plain)
+        .disabled(isInteractive && blocked)
         .accessibilityLabel("Options")
         .accessibilityHint("Shows choices for \(id.title)")
     }
@@ -166,6 +168,7 @@ struct ListPanel: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(isInteractive && blocked)
                 .accessibilityAddTraits(option.isSelected ? .isSelected : [])
             }
         }

@@ -62,6 +62,8 @@ final class SystemController: ObservableObject {
     @Published var keepAwake = false
     @Published var keepAwakeUntil: Date?
     @Published private(set) var keepAwakeChosenMinutes: Int?
+    /// Advances while a timed Keep Awake session is running so the remaining-time label updates.
+    @Published private(set) var keepAwakeClock = Date()
     @Published var muted = false
     @Published var nightShift = false
     @Published var trueTone = false
@@ -118,23 +120,22 @@ final class SystemController: ObservableObject {
         airPodsDevices.first { $0.id == airPodsSelectedID }
     }
 
-    var airPodsNeedsSelection: Bool {
-        airPodsAvailable && airPodsSelectedID == nil && airPodsDevices.count > 1
-    }
-
     let nightShiftAvailable = NightShift.isAvailable
     let bluetoothAvailable = BluetoothPower.isAvailable
 
     private var assertionIDs: [IOPMAssertionID] = []
     private var keepAwakeTimer: DispatchWorkItem?
+    private var keepAwakeWatch: Task<Void, Never>?
     private var refreshGeneration = 0
     private var feedbackTask: Task<Void, Never>?
     private var airPodsPreferredID: String?
+    private(set) var lastAirDropOnMode: String
 
     nonisolated private static let keepAwakeModeKey = "keepAwakeMode"
     nonisolated private static let defaultKeepAwakeMinutesKey = "defaultKeepAwakeMinutes"
     nonisolated private static let suppressBluetoothWarningKey = "suppressBluetoothWarning"
     nonisolated private static let preferredAirPodsIDKey = "preferredAirPodsID"
+    nonisolated private static let lastAirDropOnModeKey = "lastAirDropOnMode"
     private enum GitHubLinks {
         static let releases: URL = {
             guard let url = URL(string: "https://github.com/lu-zhengda/toggle/releases") else {
@@ -155,6 +156,10 @@ final class SystemController: ObservableObject {
 
     init() {
         airPodsPreferredID = UserDefaults.standard.string(forKey: Self.preferredAirPodsIDKey)
+        lastAirDropOnMode = AirDropMenu.rememberedOnMode(
+            stored: UserDefaults.standard.string(forKey: Self.lastAirDropOnModeKey),
+            observed: "Off"
+        )
         let storedMode = UserDefaults.standard.string(forKey: Self.keepAwakeModeKey)
         keepAwakeMode = storedMode.flatMap(KeepAwakeMode.init(rawValue:)) ?? .both
         defaultKeepAwakeMinutes = UserDefaults.standard.integer(forKey: Self.defaultKeepAwakeMinutesKey)
@@ -198,6 +203,7 @@ final class SystemController: ObservableObject {
         let audioDevices: [AudioDevice]
         let audioOutputID: AudioDeviceID
         let airDropMode: String
+        let airPodsPreferredID: String?
         let accessibilityGranted: Bool
     }
 
@@ -274,6 +280,7 @@ final class SystemController: ObservableObject {
             audioDevices: audio.devices,
             audioOutputID: audio.current,
             airDropMode: connectivity.airDrop,
+            airPodsPreferredID: preferredAirPodsID,
             accessibilityGranted: AXIsProcessTrusted()
         )
     }
@@ -290,7 +297,14 @@ final class SystemController: ObservableObject {
             wifiNetworkName = snapshot.wifi ? snapshot.wifiNetworkName : nil
         }
         if !busyActions.contains("bluetooth") { bluetooth = snapshot.bluetooth }
-        if !busyActions.contains("airPods") { applyAirPodsStatus(snapshot.airPodsStatus) }
+        if !busyActions.contains("airPods") {
+            applyAirPodsStatus(
+                snapshot.airPodsStatus.reconciled(
+                    capturedPreferredID: snapshot.airPodsPreferredID,
+                    currentPreferredID: airPodsPreferredID
+                )
+            )
+        }
         if !busyActions.contains("fileExtensions") { showFileExtensions = snapshot.showFileExtensions }
         if !busyActions.contains("dock") { dockAutohide = snapshot.dockAutohide }
         if !busyActions.contains("stageManager") { stageManager = snapshot.stageManager }
@@ -300,6 +314,7 @@ final class SystemController: ObservableObject {
             audioOutputID = snapshot.audioOutputID
         }
         if !busyActions.contains("airDrop") { airDropMode = snapshot.airDropMode }
+        rememberAirDropOnMode(airDropMode)
 
         trueToneAvailable = snapshot.trueToneAvailable
         wifiAvailable = snapshot.wifiAvailable
@@ -610,7 +625,10 @@ final class SystemController: ObservableObject {
         if !preserveChoice {
             keepAwakeChosenMinutes = nil
         }
-        guard on else { return }
+        guard on else {
+            watchKeepAwakeClock()
+            return
+        }
 
         for type in keepAwakeMode.assertionTypes {
             var assertionID: IOPMAssertionID = 0
@@ -622,7 +640,10 @@ final class SystemController: ObservableObject {
             )
             if result == kIOReturnSuccess { assertionIDs.append(assertionID) }
         }
-        guard !assertionIDs.isEmpty else { return }
+        guard !assertionIDs.isEmpty else {
+            watchKeepAwakeClock()
+            return
+        }
         keepAwake = true
         if !preserveChoice {
             keepAwakeChosenMinutes = chosenMinutes
@@ -637,6 +658,37 @@ final class SystemController: ObservableObject {
                 execute: work
             )
         }
+        watchKeepAwakeClock()
+    }
+
+    private func watchKeepAwakeClock() {
+        keepAwakeWatch?.cancel()
+        keepAwakeWatch = nil
+        keepAwakeClock = Date()
+        guard keepAwake, keepAwakeUntil != nil else { return }
+        keepAwakeWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let deadline = self.keepAwakeUntil else { return }
+                guard let delay = KeepAwakeMenu.nextDisplayChange(until: deadline, now: Date()) else {
+                    return
+                }
+                let nanos = UInt64((delay * 1_000_000_000).rounded())
+                do {
+                    try await Task.sleep(nanoseconds: nanos)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.keepAwakeClock = Date()
+            }
+        }
+    }
+
+    private func rememberAirDropOnMode(_ mode: String) {
+        let next = AirDropMenu.rememberedOnMode(stored: lastAirDropOnMode, observed: mode)
+        guard next != lastAirDropOnMode else { return }
+        lastAirDropOnMode = next
+        UserDefaults.standard.set(next, forKey: Self.lastAirDropOnModeKey)
     }
 
     private func reconfigureKeepAwake() {
@@ -815,16 +867,19 @@ final class SystemController: ObservableObject {
 
     func selectAirPodsDevice(_ id: String) {
         guard let device = airPodsDevices.first(where: { $0.id == id }) else { return }
+        if device.isConnected {
+            guard !isRefreshing, busyActions.isEmpty else { return }
+        } else {
+            guard beginAction("airPods") else { return }
+        }
         airPodsPreferredID = id
         UserDefaults.standard.set(id, forKey: Self.preferredAirPodsIDKey)
         airPodsSelectedID = id
         airPodsConnected = device.isConnected
-
         guard !device.isConnected else {
             showFeedback("\(device.name) selected.", symbol: "airpods")
             return
         }
-        guard beginAction("airPods") else { return }
         airPodsConnected = true
         performAirPodsChange(deviceID: id, deviceName: device.name, target: true)
     }
@@ -1024,19 +1079,6 @@ final class SystemController: ObservableObject {
         }
     }
 
-    func openBatterySettings() {
-        guard let url = URL(
-            string: "x-apple.systempreferences:com.apple.Battery-Settings.extension"
-        ), NSWorkspace.shared.open(url) else {
-            showFeedback(
-                "Couldn’t open Battery Settings.",
-                symbol: "exclamationmark.triangle.fill",
-                isError: true
-            )
-            return
-        }
-    }
-
     nonisolated private static func readLowPowerMode() -> Bool {
         ProcessInfo.processInfo.isLowPowerModeEnabled
     }
@@ -1053,44 +1095,25 @@ final class SystemController: ObservableObject {
 
     // MARK: - Audio output
 
-    func cycleAudioOutput() {
-        guard beginAction("audio") else { return }
-        Task { [weak self] in
-            let outcome = await Self.offMain {
-                let devices = AudioOutput.outputDevices()
-                guard devices.count > 1 else {
-                    return (success: false, devices: devices, current: AudioOutput.currentDeviceID())
-                }
-                let success = AudioOutput.cycle()
-                return (success, AudioOutput.outputDevices(), AudioOutput.currentDeviceID())
-            }
-            guard let self else { return }
-            self.audioDevices = outcome.devices
-            self.audioOutputID = outcome.current
-            self.finishAction(
-                "audio",
-                success: outcome.success,
-                successMessage: "Audio output: \(self.audioOutputName).",
-                failureMessage: outcome.devices.count > 1
-                    ? "Couldn’t switch audio output."
-                    : "No other audio output is available."
-            )
-        }
-    }
-
     func selectAudioDevice(_ id: AudioDeviceID) {
         guard beginAction("audio") else { return }
         Task { [weak self] in
             let outcome = await Self.offMain {
                 let success = AudioOutput.setDevice(id)
-                return (success, AudioOutput.outputDevices(), AudioOutput.currentDeviceID())
+                return (
+                    success: success,
+                    devices: AudioOutput.outputDevices(),
+                    current: AudioOutput.currentDeviceID(),
+                    muted: Self.readMuted()
+                )
             }
             guard let self else { return }
-            self.audioDevices = outcome.1
-            self.audioOutputID = outcome.2
+            self.audioDevices = outcome.devices
+            self.audioOutputID = outcome.current
+            self.muted = outcome.muted
             self.finishAction(
                 "audio",
-                success: outcome.0 && outcome.2 == id,
+                success: outcome.success && outcome.current == id,
                 successMessage: "Audio output: \(self.audioOutputName).",
                 failureMessage: "Couldn’t switch audio output."
             )
@@ -1100,11 +1123,6 @@ final class SystemController: ObservableObject {
     // MARK: - AirDrop visibility (Off / Contacts Only / Everyone)
 
     nonisolated static let airDropModes = ["Off", "Contacts Only", "Everyone"]
-
-    func cycleAirDrop() {
-        let idx = Self.airDropModes.firstIndex(of: airDropMode) ?? 0
-        setAirDrop(Self.airDropModes[(idx + 1) % Self.airDropModes.count])
-    }
 
     func setAirDrop(_ mode: String) {
         guard Self.airDropModes.contains(mode), beginAction("airDrop") else { return }
@@ -1126,6 +1144,7 @@ final class SystemController: ObservableObject {
             let actual = await Self.offMain { Self.readAirDrop() }
             guard let self else { return }
             self.airDropMode = result.success ? actual : previous
+            self.rememberAirDropOnMode(self.airDropMode)
             self.finishAction(
                 "airDrop",
                 success: reloadSucceeded && actual == mode,

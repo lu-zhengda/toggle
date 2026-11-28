@@ -51,8 +51,9 @@ enum ToggleActions {
         case .mute:
             return controller.audioDevices.first { $0.id == controller.audioOutputID }?.name
         case .keepAwake:
+            let now = controller.keepAwakeClock
             let remaining = controller.keepAwakeUntil.map {
-                KeepAwakeMenu.remainingMinutes(until: $0, now: Date())
+                KeepAwakeMenu.remainingMinutes(until: $0, now: now)
             }
             return KeepAwakeMenu.valueText(
                 isOn: controller.keepAwake,
@@ -68,8 +69,9 @@ enum ToggleActions {
     @MainActor
     static func accessibilityValue(_ id: ToggleID, controller: SystemController) -> String {
         if id == .keepAwake {
+            let now = controller.keepAwakeClock
             let remaining = controller.keepAwakeUntil.map {
-                KeepAwakeMenu.remainingMinutes(until: $0, now: Date())
+                KeepAwakeMenu.remainingMinutes(until: $0, now: now)
             }
             return KeepAwakeMenu.accessibilityValue(
                 isOn: controller.keepAwake,
@@ -85,8 +87,8 @@ enum ToggleActions {
         return isOn(id, controller: controller) == true ? "On" : "Off"
     }
 
-    static func accessibilityHint(_ id: ToggleID) -> String {
-        if id.hasDropdown { return "Shows choices" }
+    static func accessibilityHint(_ id: ToggleID, offersMenu: Bool = false) -> String {
+        if offersMenu, id.hasDropdown { return "Shows choices" }
         if id == .doNotDisturb { return "Toggles Do Not Disturb" }
         return "Toggles \(id.title)"
     }
@@ -104,7 +106,13 @@ enum ToggleActions {
         switch id {
         case .wifi: controller.toggleWifi()
         case .bluetooth: controller.toggleBluetooth()
-        case .airDrop: controller.setAirDrop(AirDropMenu.toggledMode(current: controller.airDropMode))
+        case .airDrop:
+            controller.setAirDrop(
+                AirDropMenu.toggledMode(
+                    current: controller.airDropMode,
+                    restored: controller.lastAirDropOnMode
+                )
+            )
         case .airPods: controller.toggleAirPods()
         case .darkMode: controller.toggleDarkMode()
         case .nightShift: controller.toggleNightShift()

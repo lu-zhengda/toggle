@@ -10,6 +10,20 @@ final class PanelModelTests: XCTestCase {
         XCTAssertFalse(ToggleID.wifi.hasDropdown)
     }
 
+    func testLegacyKeepAwakeDefaultSurvivesWithoutNewPanelKeys() throws {
+        let defaults = try freshDefaults()
+        defaults.set(30, forKey: "defaultKeepAwakeMinutes")
+        defaults.set("displaySleep", forKey: "keepAwakeMode")
+        let state = TogglePanelState.load(from: defaults)
+        XCTAssertEqual(state.viewMode, .grid)
+        XCTAssertEqual(state.order, ToggleID.defaultOrder)
+        XCTAssertTrue(state.hidden.isEmpty)
+        XCTAssertEqual(state.collapsed, [.finderAndDock])
+        XCTAssertEqual(state.keepAwakeMenu.defaultMinutes, 30)
+        XCTAssertEqual(state.keepAwakeMenu.menuMinutes, KeepAwakeDuration.allMinutes)
+        XCTAssertEqual(defaults.string(forKey: "keepAwakeMode"), "displaySleep")
+    }
+
     func testFreshDefaultsUseGridFinderCollapsedAndEveryDuration() throws {
         let defaults = try freshDefaults()
         let state = TogglePanelState.load(from: defaults)
@@ -127,6 +141,12 @@ final class PanelModelTests: XCTestCase {
         XCTAssertEqual(options.first { $0.isSelected }?.id, "Everyone")
         XCTAssertEqual(AirDropMenu.toggledMode(current: "Off"), "Contacts Only")
         XCTAssertEqual(AirDropMenu.toggledMode(current: "Everyone"), "Off")
+        XCTAssertEqual(AirDropMenu.toggledMode(current: "Off", restored: "Everyone"), "Everyone")
+        XCTAssertEqual(AirDropMenu.toggledMode(current: "Off", restored: "Off"), "Contacts Only")
+        XCTAssertEqual(AirDropMenu.toggledMode(current: "Off", restored: "Nope"), "Contacts Only")
+        XCTAssertEqual(AirDropMenu.rememberedOnMode(stored: "Everyone", observed: "Off"), "Everyone")
+        XCTAssertEqual(AirDropMenu.rememberedOnMode(stored: nil, observed: "Contacts Only"), "Contacts Only")
+        XCTAssertEqual(AirDropMenu.rememberedOnMode(stored: "Nope", observed: "Off"), "Contacts Only")
         XCTAssertTrue(AirDropMenu.isOn("Contacts Only"))
         XCTAssertFalse(AirDropMenu.isOn("Off"))
     }
@@ -162,6 +182,19 @@ final class PanelModelTests: XCTestCase {
             60
         )
         XCTAssertEqual(KeepAwakeMenu.remainingMinutes(until: now, now: now.addingTimeInterval(5)), 0)
+        let deadline = now.addingTimeInterval(90)
+        XCTAssertEqual(KeepAwakeMenu.remainingMinutes(until: deadline, now: now), 2)
+        XCTAssertEqual(
+            KeepAwakeMenu.remainingMinutes(until: deadline, now: now.addingTimeInterval(30)),
+            1
+        )
+        XCTAssertEqual(KeepAwakeMenu.nextDisplayChange(until: deadline, now: now) ?? -1, 30, accuracy: 0.001)
+        XCTAssertEqual(
+            KeepAwakeMenu.nextDisplayChange(until: now.addingTimeInterval(120), now: now) ?? -1,
+            60,
+            accuracy: 0.001
+        )
+        XCTAssertNil(KeepAwakeMenu.nextDisplayChange(until: now, now: now.addingTimeInterval(1)))
         XCTAssertEqual(
             KeepAwakeMenu.accessibilityValue(isOn: true, remainingMinutes: 42, indefinite: false),
             "On, 42 minutes remaining"
@@ -186,6 +219,16 @@ final class PanelModelTests: XCTestCase {
         XCTAssertEqual(options.first { $0.isSelected }?.id, "b")
         XCTAssertEqual(options.last?.isAction, true)
         XCTAssertEqual(options.last?.isSelected, false)
+    }
+
+    func testGridHintTogglesWhileListHintOffersTheMenu() {
+        XCTAssertEqual(ToggleActions.accessibilityHint(.airDrop), "Toggles AirDrop")
+        XCTAssertEqual(
+            ToggleActions.accessibilityHint(.mute, offersMenu: true),
+            "Shows choices"
+        )
+        XCTAssertEqual(ToggleActions.accessibilityHint(.wifi, offersMenu: true), "Toggles Wi-Fi")
+        XCTAssertEqual(ToggleActions.accessibilityHint(.doNotDisturb), "Toggles Do Not Disturb")
     }
 
     func testMenuHighlightClamps() {

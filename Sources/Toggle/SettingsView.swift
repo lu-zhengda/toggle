@@ -54,10 +54,13 @@ struct SettingsView: View {
                 .padding(20)
                 .frame(maxWidth: 680, alignment: .leading)
             }
-            .navigationTitle(page?.title ?? "Toggle")
+            .navigationTitle(selectedPage.title)
         }
         .frame(minWidth: 760, minHeight: 540)
         .onAppear(perform: refresh)
+        .onChange(of: page) { _, newValue in
+            if newValue == nil { page = .toggles }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
         }
@@ -65,7 +68,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var detail: some View {
-        switch page ?? .toggles {
+        switch selectedPage {
         case .general: generalPage
         case .toggles: togglesPage
         case .keepAwake: keepAwakePage
@@ -257,11 +260,10 @@ struct SettingsView: View {
             Text(id.title)
                 .lineLimit(1)
             if id.hasDropdown {
-                Text("Dropdown")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Menu")
             }
             Spacer(minLength: 4)
             Toggle(id.title, isOn: Binding(
@@ -286,6 +288,8 @@ struct SettingsView: View {
         .accessibilityAction(named: "Move up") { panel.moveUp(id) }
         .accessibilityAction(named: "Move down") { panel.moveDown(id) }
     }
+
+    private var selectedPage: SettingsPage { page ?? .toggles }
 
     private var viewMode: Binding<PanelViewMode> {
         Binding(

@@ -19,8 +19,17 @@ enum AirDropMenu {
         mode != "Off"
     }
 
-    static func toggledMode(current: String) -> String {
-        isOn(current) ? "Off" : "Contacts Only"
+    static func toggledMode(current: String, restored: String? = nil) -> String {
+        if isOn(current) { return "Off" }
+        if let restored, choices.contains(restored), isOn(restored) { return restored }
+        return "Contacts Only"
+    }
+
+    /// The last non-off mode to restore. An observed on-mode wins; otherwise a stored on-mode is kept.
+    static func rememberedOnMode(stored: String?, observed: String) -> String {
+        if choices.contains(observed), isOn(observed) { return observed }
+        if let stored, choices.contains(stored), isOn(stored) { return stored }
+        return "Contacts Only"
     }
 
     static func options(selected: String) -> [DropdownOption] {
@@ -72,6 +81,15 @@ enum KeepAwakeMenu {
         let seconds = until.timeIntervalSince(now)
         if seconds <= 0 { return 0 }
         return Int(ceil(seconds / 60))
+    }
+
+    /// Seconds until the minute label changes, or nil once the deadline has passed.
+    static func nextDisplayChange(until: Date, now: Date) -> TimeInterval? {
+        let seconds = until.timeIntervalSince(now)
+        guard seconds > 0 else { return nil }
+        let partial = seconds.truncatingRemainder(dividingBy: 60)
+        if partial < 0.001 { return min(60, seconds) }
+        return partial
     }
 }
 

@@ -20,6 +20,7 @@ final class SettingsCopyTests: XCTestCase {
             "Right-click the coffee",
             "macOS prompts",
             "footnote",
+            "Text(\"Dropdown\")",
         ]
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)

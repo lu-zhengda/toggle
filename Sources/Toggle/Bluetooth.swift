@@ -88,6 +88,18 @@ struct AirPodsStatus: Sendable {
     var selectedDevice: AirPodsDevice? {
         devices.first { $0.id == selectedID }
     }
+
+    /// Re-apply selection when the preference changed after this snapshot was captured.
+    func reconciled(capturedPreferredID: String?, currentPreferredID: String?) -> AirPodsStatus {
+        guard capturedPreferredID != currentPreferredID else { return self }
+        return AirPodsStatus(
+            devices: devices,
+            selectedID: AirPodsSelectionPolicy.selectedID(
+                devices: devices,
+                preferredID: currentPreferredID
+            )
+        )
+    }
 }
 
 /// Pure selection rules kept separate from IOBluetooth so ambiguous multi-pair

@@ -122,7 +122,7 @@ struct ContentView: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .frame(width: 28, height: 22)
+                .frame(width: 28, height: 28)
                 .background {
                     if panel.viewMode == mode {
                         Capsule()
@@ -287,6 +287,7 @@ struct ContentView: View {
     }
 
     private func pick(_ id: ToggleID, _ option: DropdownOption) {
+        guard !controlsBlocked, controller.toggleAvailability.isEnabled(id) else { return }
         ToggleActions.apply(option, for: id, controller: controller)
         expandedID = nil
         current = .tile(id)
