@@ -203,7 +203,9 @@ final class SystemController: ObservableObject {
         timeoutNanoseconds: UInt64,
         read: @escaping @Sendable () -> RefreshFinding
     ) {
-        let worker = Task.detached(priority: .userInitiated, operation: read)
+        let worker = Task.detached {
+            await Self.blocking(read)
+        }
         Task { @MainActor [weak self] in
             let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
             guard let self else { return }
@@ -330,9 +332,7 @@ final class SystemController: ObservableObject {
         let generation = settingsRefresh.begin()
         Task { @MainActor [weak self] in
             await Task.yield()
-            let snapshot = await Task.detached(priority: .userInitiated) {
-                Self.readSettingsSnapshot()
-            }.value
+            let snapshot = await Self.blocking { Self.readSettingsSnapshot() }
             guard let self, self.settingsRefresh.accepts(generation) else { return }
             self.applySettings(snapshot)
         }
@@ -475,10 +475,22 @@ final class SystemController: ObservableObject {
 
     // MARK: - Action execution and feedback
 
+    /// Blocking system calls run on a dispatch thread. A cooperative task that
+    /// blocks would stall later awaits, including subprocess reads in tests.
+    nonisolated private static func blocking<Value: Sendable>(
+        _ operation: @escaping @Sendable () -> Value
+    ) async -> Value {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: operation())
+            }
+        }
+    }
+
     nonisolated private static func offMain<Value: Sendable>(
         _ operation: @escaping @Sendable () -> Value
     ) async -> Value {
-        await Task.detached(priority: .userInitiated, operation: operation).value
+        await blocking(operation)
     }
 
     /// Returns false when another action is in flight. A refresh never counts.

@@ -5,8 +5,12 @@ final class RefreshIndependenceTests: XCTestCase {
     func testTimeoutReturnsWhileTheProbeIsStillRunning() async {
         let hold = ProbeHold()
         let worker = Task.detached {
-            hold.wait()
-            return "late"
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    hold.wait()
+                    continuation.resume(returning: "late")
+                }
+            }
         }
         let started = Date()
         let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: 40_000_000)
