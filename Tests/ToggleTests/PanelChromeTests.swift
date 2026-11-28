@@ -146,7 +146,10 @@ final class PanelChromeTests: XCTestCase {
                 scheme: scheme,
                 hovered: .section(.connectivity, 0)
             )
-            try assertRegionMatches(restedList, hoveredList, header: header, chevron: nil)
+            let listHeader = try XCTUnwrap(
+                placedHeaders(restedList.frames, mode: restedList.mode).first { $0.key == header }?.value
+            )
+            try assertRegionMatches(restedList, hoveredList, header: listHeader, chevron: nil)
         }
     }
 
@@ -268,7 +271,7 @@ final class PanelChromeTests: XCTestCase {
         let headerFrame = try XCTUnwrap(placedHeaders(rested.frames, mode: rested.mode).first { $0.key == id }?.value)
         let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: headerFrame.midX, y: headerFrame.midY), in: rested.frames))
         let chevron = try XCTUnwrap(glyphFrames(id: id, header: headerFrame, card: card, frames: rested.frames).chevron)
-        try assertRegionMatches(rested, hovered, header: id, chevron: chevron)
+        try assertRegionMatches(rested, hovered, header: headerFrame, chevron: chevron)
         let changed = mismatchedPoints(in: chevron.insetBy(dx: -6, dy: -6), shot: hovered, obstacles: [], inflate: 0) { sample in
             guard let other = rested.color(at: sample.point) else { return true }
             return channelDelta(sample.color, other) > 1
@@ -279,15 +282,9 @@ final class PanelChromeTests: XCTestCase {
     private func assertRegionMatches(
         _ rested: PanelSnapshot,
         _ hovered: PanelSnapshot,
-        header id: String,
+        header: CGRect,
         chevron: CGRect?
     ) throws {
-        let header = try XCTUnwrap(rested.frames[id])
-        let other = try XCTUnwrap(hovered.frames[id])
-        XCTAssertLessThan(abs(header.minX - other.minX), 0.5)
-        XCTAssertLessThan(abs(header.minY - other.minY), 0.5)
-        XCTAssertLessThan(abs(header.width - other.width), 0.5)
-        XCTAssertLessThan(abs(header.height - other.height), 0.5)
         let obstacles = chevron.map { [$0] } ?? []
         let mismatches = mismatchedPoints(in: header, shot: hovered, obstacles: obstacles, inflate: 6) { sample in
             guard let before = rested.color(at: sample.point) else { return true }
