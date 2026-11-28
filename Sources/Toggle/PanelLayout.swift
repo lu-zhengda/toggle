@@ -146,6 +146,21 @@ enum GridTileLabel {
     static let rowHeight: CGFloat = 16
 }
 
+enum ChevronMark {
+    static let symbol = "chevron.down"
+    static let pointSize: CGFloat = 13
+    static let hitSide: CGFloat = 28
+    static let trailingGap: CGFloat = 2
+
+    static func menuRotation(isOpen: Bool) -> Double {
+        isOpen ? 180 : 0
+    }
+
+    static func disclosureRotation(isOpen: Bool) -> Double {
+        isOpen ? 0 : -90
+    }
+}
+
 enum AutomationAccess: Equatable, Sendable {
     case allowed
     case needsApproval

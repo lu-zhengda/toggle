@@ -107,34 +107,31 @@ struct ContentView: View {
         HStack(spacing: 6) {
             Text("Toggle")
                 .font(.callout.weight(.semibold))
-            Spacer(minLength: 0)
             viewSwitch
-            gearMenu
+            Spacer(minLength: 8)
+            ForEach(HeaderChrome.actions, id: \.self) { action in
+                headerButton(action)
+            }
         }
     }
 
-    private var gearMenu: some View {
-        Menu {
-            Button("Settings…") {
-                openSettings()
-            }
-            .keyboardShortcut(",", modifiers: .command)
-            Divider()
-            Button("Quit Toggle") {
-                NSApp.terminate(nil)
-            }
-            .keyboardShortcut("q", modifiers: .command)
+    private func headerButton(_ action: HeaderAction) -> some View {
+        Button {
+            HeaderDispatch.perform(
+                action,
+                openSettings: { openSettings() },
+                terminate: { NSApp.terminate(nil) }
+            )
         } label: {
-            Image(systemName: "gearshape.fill")
+            Image(systemName: action.symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 28, height: 28)
-                .contentShape(Circle())
+                .contentShape(Rectangle())
         }
-        .menuIndicator(.hidden)
-        .menuStyle(.borderlessButton)
-        .modifier(GlassCircleButtonStyle())
-        .help("Settings")
-        .accessibilityLabel("Settings")
+        .buttonStyle(GlassHighlightStyle())
+        .help(action.accessibilityLabel)
+        .accessibilityLabel(action.accessibilityLabel)
+        .modifier(CommandShortcut(enabled: isInteractive, key: KeyEquivalent(action.shortcut)))
         .disabled(!isInteractive)
     }
 

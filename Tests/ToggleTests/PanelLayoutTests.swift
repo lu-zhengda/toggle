@@ -130,6 +130,81 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual(AutomationAccess.from(status: -1).title, "Needs approval")
     }
 
+    @MainActor
+    func testHeaderGearOpensSettingsAndPowerQuits() {
+        XCTAssertEqual(HeaderChrome.actions, [.settings, .quit])
+        XCTAssertEqual(HeaderCommand.allCases, [.openSettings, .terminate])
+        XCTAssertEqual(HeaderAction.settings.symbol, "gearshape")
+        XCTAssertEqual(HeaderAction.quit.symbol, "power")
+        XCTAssertEqual(HeaderAction.settings.accessibilityLabel, "Settings")
+        XCTAssertEqual(HeaderAction.quit.accessibilityLabel, "Quit Toggle")
+        XCTAssertEqual(HeaderAction.settings.shortcut, ",")
+        XCTAssertEqual(HeaderAction.quit.shortcut, "q")
+        XCTAssertEqual(HeaderAction.settings.command, .openSettings)
+        XCTAssertEqual(HeaderAction.quit.command, .terminate)
+
+        var opened = false
+        var terminated = false
+        HeaderDispatch.perform(.settings, openSettings: { opened = true }, terminate: { terminated = true })
+        XCTAssertTrue(opened)
+        XCTAssertFalse(terminated)
+        opened = false
+        HeaderDispatch.perform(.quit, openSettings: { opened = true }, terminate: { terminated = true })
+        XCTAssertFalse(opened)
+        XCTAssertTrue(terminated)
+    }
+
+    func testHeaderSourceHasDirectButtonsAndNoMenu() throws {
+        let source = try sourceText("Sources/Toggle/ContentView.swift")
+        XCTAssertFalse(source.contains("Menu {"))
+        XCTAssertFalse(source.contains("gearshape.fill"))
+        XCTAssertFalse(source.contains("Settings…"))
+        XCTAssertTrue(source.contains("HeaderDispatch.perform"))
+        guard let headerStart = source.range(of: "private var header"),
+              let headerEnd = source.range(of: "private func headerButton") else {
+            XCTFail("missing header")
+            return
+        }
+        let header = source[headerStart.lowerBound..<headerEnd.lowerBound]
+        guard let viewSwitch = header.range(of: "viewSwitch"),
+              let spacer = header.range(of: "Spacer"),
+              let actions = header.range(of: "HeaderChrome.actions") else {
+            XCTFail("header is missing the view switch or the direct actions")
+            return
+        }
+        XCTAssertLessThan(viewSwitch.lowerBound, spacer.lowerBound)
+        XCTAssertLessThan(spacer.lowerBound, actions.lowerBound)
+    }
+
+    func testChevronIsSmallBesideTheSwitchAndShared() throws {
+        XCTAssertEqual(ChevronMark.symbol, "chevron.down")
+        XCTAssertGreaterThanOrEqual(ChevronMark.pointSize, 12)
+        XCTAssertLessThanOrEqual(ChevronMark.pointSize, 14)
+        XCTAssertGreaterThanOrEqual(ChevronMark.hitSide, 28)
+        XCTAssertGreaterThan(ChevronMark.hitSide, ChevronMark.pointSize + ChevronMark.trailingGap)
+        XCTAssertGreaterThan(ChevronMark.trailingGap, 0)
+        XCTAssertLessThan(ChevronMark.trailingGap, 6)
+        XCTAssertEqual(ChevronMark.menuRotation(isOpen: false), 0)
+        XCTAssertEqual(ChevronMark.menuRotation(isOpen: true), 180)
+        XCTAssertEqual(ChevronMark.disclosureRotation(isOpen: true), 0)
+        XCTAssertEqual(ChevronMark.disclosureRotation(isOpen: false), -90)
+
+        let list = try sourceText("Sources/Toggle/ListPanel.swift")
+        let grid = try sourceText("Sources/Toggle/GridPanel.swift")
+        XCTAssertTrue(list.contains("QuietChevron(isOpen: expanded)"))
+        XCTAssertTrue(grid.contains("QuietChevron(isOpen: !collapsed, pointsUpWhenOpen: false, includesHitArea: false)"))
+        XCTAssertFalse(list.contains("adaptiveGlass(in: Circle())\n        }\n        .buttonStyle"))
+        XCTAssertFalse(list.contains("caption2.weight(.bold)"))
+        XCTAssertFalse(grid.contains("chevron.right"))
+        XCTAssertFalse(grid.contains("caption2.weight(.bold)"))
+        guard let chevron = list.range(of: "chevron(id, expanded: expanded)"),
+              let toggle = list.range(of: "Toggle(id.title, isOn:") else {
+            XCTFail("row is missing the chevron or the switch")
+            return
+        }
+        XCTAssertLessThan(chevron.lowerBound, toggle.lowerBound)
+    }
+
     func testSettingsKeepsOneLabelWhereTheHeaderRepeatedTheRow() throws {
         let source = try String(contentsOf: settingsSource(), encoding: .utf8)
         XCTAssertTrue(source.contains("title: \"Updates\""))
@@ -152,5 +227,18 @@ final class PanelLayoutTests: XCTestCase {
         }
         struct MissingSettings: Error {}
         throw MissingSettings()
+    }
+
+    private func sourceText(_ relativePath: String) throws -> String {
+        var url = URL(fileURLWithPath: #filePath)
+        while url.path != "/" {
+            let candidate = url.appendingPathComponent(relativePath)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return try String(contentsOf: candidate, encoding: .utf8)
+            }
+            url.deleteLastPathComponent()
+        }
+        struct MissingSource: Error {}
+        throw MissingSource()
     }
 }

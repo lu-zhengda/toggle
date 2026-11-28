@@ -253,9 +253,8 @@ struct SettingsView: View {
             Text(id.title)
                 .lineLimit(1)
             if id.hasDropdown {
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
+                QuietChevron(isOpen: false, includesHitArea: false)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Menu")
             }
             Spacer(minLength: 4)

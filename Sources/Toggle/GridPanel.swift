@@ -66,9 +66,8 @@ struct GridPanel: View {
                         }
                     }
                 }
-                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
+                QuietChevron(isOpen: !collapsed, pointsUpWhenOpen: false, includesHitArea: false)
+                    .accessibilityHidden(true)
             }
             .frame(minHeight: 28)
             .contentShape(Rectangle())

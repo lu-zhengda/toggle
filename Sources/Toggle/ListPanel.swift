@@ -79,22 +79,24 @@ struct ListPanel: View {
                 .accessibilityLabel(id.title)
                 .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
                 .accessibilityHint(ToggleActions.accessibilityHint(id, offersMenu: id.hasDropdown))
-                if id.hasDropdown {
-                    chevron(id, expanded: expanded)
-                }
-                if let on {
-                    Toggle(id.title, isOn: Binding(
-                        get: { on },
-                        set: { newValue in
-                            guard isInteractive, enabled, !blocked, newValue != on else { return }
-                            ToggleActions.trigger(id, controller: controller)
-                        }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .disabled(isInteractive && (blocked || !enabled))
-                    .accessibilityLabel(id.title)
+                HStack(spacing: 0) {
+                    if id.hasDropdown {
+                        chevron(id, expanded: expanded)
+                    }
+                    if let on {
+                        Toggle(id.title, isOn: Binding(
+                            get: { on },
+                            set: { newValue in
+                                guard isInteractive, enabled, !blocked, newValue != on else { return }
+                                ToggleActions.trigger(id, controller: controller)
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .disabled(isInteractive && (blocked || !enabled))
+                        .accessibilityLabel(id.title)
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -126,13 +128,10 @@ struct ListPanel: View {
             guard isInteractive else { return }
             onToggleExpand(id)
         } label: {
-            Image(systemName: "chevron.down")
-                .font(.caption2.weight(.bold))
-                .rotationEffect(.degrees(expanded ? 180 : 0))
-                .frame(width: 28, height: 28)
-                .adaptiveGlass(in: Circle())
+            QuietChevron(isOpen: expanded)
+                .accessibilityHidden(true)
         }
-        .buttonStyle(GlassHighlightStyle())
+        .buttonStyle(.plain)
         .accessibilityLabel("Options")
         .accessibilityHint("Shows choices for \(id.title)")
     }
