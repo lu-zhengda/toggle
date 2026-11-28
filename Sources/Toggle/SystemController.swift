@@ -111,6 +111,7 @@ final class SystemController: ObservableObject {
     @Published private(set) var lowPowerModeAvailable = false
     @Published private(set) var wifiAvailable = false
     @Published private(set) var accessibilityGranted = false
+    @Published private(set) var automationAccess = AutomationAccess.needsApproval
 
     var audioOutputName: String {
         audioDevices.first { $0.id == audioOutputID }?.name ?? "Output"
@@ -338,6 +339,7 @@ final class SystemController: ObservableObject {
         }
         bluetoothWarningSuppressed = UserDefaults.standard.bool(forKey: Self.suppressBluetoothWarningKey)
         accessibilityGranted = AXIsProcessTrusted()
+        automationAccess = AutomationAccess.from(status: AutomationPermission.status())
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

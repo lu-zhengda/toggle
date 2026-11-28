@@ -176,6 +176,7 @@ struct ListPanel: View {
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
+        .id(PanelScrollTarget.dropdown(id))
     }
 }
 

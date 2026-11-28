@@ -108,7 +108,7 @@ extension ToggleID {
         case .bluetooth: .bluetooth
         case .airDrop: .airDrop
         case .airPods: .system("airpods")
-        case .darkMode: .system(isOn ? "moon.fill" : "sun.max.fill")
+        case .darkMode: .system(isOn ? "moon.fill" : "moon")
         case .nightShift: .system("sun.max.fill")
         case .trueTone: .system("sun.haze.fill")
         case .mute: .system(isOn ? "speaker.slash.fill" : "speaker.wave.2.fill")

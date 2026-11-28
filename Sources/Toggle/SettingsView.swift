@@ -52,11 +52,11 @@ struct SettingsView: View {
                     detail
                 }
                 .padding(20)
-                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: 980, alignment: .leading)
             }
             .navigationTitle(selectedPage.title)
         }
-        .frame(minWidth: 760, minHeight: 540)
+        .frame(minWidth: 920, minHeight: 560)
         .onAppear(perform: refresh)
         .onChange(of: page) { _, newValue in
             if newValue == nil { page = .toggles }
@@ -80,14 +80,13 @@ struct SettingsView: View {
     private var generalPage: some View {
         SettingsGroup(title: "Updates") {
             settingsRow {
-                Text("Updates")
-                Spacer(minLength: 8)
                 if let status = controller.updateStatus {
                     Text(status)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                Spacer(minLength: 8)
                 Button(controller.isCheckingForUpdates ? "Checking…" : "Check Now") {
                     controller.checkForUpdates()
                 }
@@ -103,7 +102,6 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsGroup(title: "Default view") {
                 settingsRow {
-                    Text("Default view")
                     Spacer(minLength: 8)
                     Picker("Default view", selection: viewMode) {
                         Text("Grid").tag(PanelViewMode.grid)
@@ -114,34 +112,44 @@ struct SettingsView: View {
                     .frame(width: 160)
                 }
             }
-            SettingsGroup(title: "Order and visibility") {
-                ForEach(panel.state.order) { id in
-                    orderRow(id)
-                }
-                HStack(spacing: 8) {
-                    Button("Move Up") { moveSelected(by: -1) }
-                        .keyboardShortcut(.upArrow, modifiers: [.option, .command])
-                        .disabled(!canMove(-1))
-                    Button("Move Down") { moveSelected(by: 1) }
-                        .keyboardShortcut(.downArrow, modifiers: [.option, .command])
-                        .disabled(!canMove(1))
-                    Spacer()
-                    Button("Restore Default") {
-                        panel.restoreOrderAndVisibility()
+            HStack(alignment: .top, spacing: 20) {
+                SettingsGroup(title: "Order and visibility") {
+                    ForEach(panel.state.order) { id in
+                        orderRow(id)
                     }
+                    HStack(spacing: 8) {
+                        Button("Move Up") { moveSelected(by: -1) }
+                            .keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                            .disabled(!canMove(-1))
+                        Button("Move Down") { moveSelected(by: 1) }
+                            .keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                            .disabled(!canMove(1))
+                        Spacer()
+                        Button("Restore Default") {
+                            panel.restoreOrderAndVisibility()
+                        }
+                    }
+                    .padding(10)
                 }
-                .padding(10)
+                .frame(minWidth: 340, maxWidth: .infinity, alignment: .leading)
+                previewPane
             }
-            SettingsGroup(title: "Preview") {
-                PanelPreview(controller: controller, panel: panel)
-                    .padding(8)
-            }
+        }
+    }
+
+    private var previewPane: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Preview")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            PanelPreview(controller: controller, panel: panel)
+                .frame(width: 280, height: 520)
         }
     }
 
     private var keepAwakePage: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup(title: "Durations in the Keep Awake menu") {
+            SettingsGroup(title: "Durations") {
                 ForEach(KeepAwakeDuration.allCases) { duration in
                     settingsRow {
                         Toggle(duration.title, isOn: shownBinding(duration.rawValue))
@@ -198,6 +206,10 @@ struct SettingsView: View {
                 settingsRow {
                     Text("Automation")
                     Spacer(minLength: 8)
+                    statusPill(
+                        controller.automationAccess.title,
+                        tint: controller.automationAccess == .allowed ? .green : .orange
+                    )
                     Button("Open Settings") { controller.openAutomationSettings() }
                         .accessibilityLabel("Open Automation Settings")
                 }
@@ -376,15 +388,43 @@ private func settingsRow<Content: View>(@ViewBuilder content: () -> Content) -> 
 private struct PanelPreview: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
+    @State private var natural = CGSize(width: 340, height: 640)
 
     var body: some View {
-        let width: CGFloat = panel.viewMode == .list ? 320 : 340
-        ContentView(controller: controller, panel: panel, isInteractive: false)
-            .scaleEffect(0.68, anchor: .top)
-            .frame(width: width * 0.68, height: 300, alignment: .top)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        GeometryReader { geo in
+            let scale = PanelPreviewLayout.scale(natural: natural, available: geo.size)
+            ContentView(controller: controller, panel: panel, isInteractive: false, maxScrollHeight: 4000)
+                .fixedSize()
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: PreviewSizeKey.self, value: proxy.size)
+                    }
+                }
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(
+                    width: natural.width * scale,
+                    height: natural.height * scale,
+                    alignment: .topLeading
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .onPreferenceChange(PreviewSizeKey.self) { size in
+            guard size.width > 1, size.height > 1 else { return }
+            guard abs(size.width - natural.width) > 1 || abs(size.height - natural.height) > 1 else { return }
+            natural = size
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct PreviewSizeKey: PreferenceKey {
+    static let defaultValue = CGSize(width: 340, height: 640)
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next.width > 1, next.height > 1 {
+            value = next
+        }
     }
 }

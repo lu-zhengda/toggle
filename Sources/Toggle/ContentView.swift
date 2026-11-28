@@ -4,6 +4,7 @@ struct ContentView: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
     var isInteractive = true
+    var maxScrollHeight: CGFloat = 520
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -13,11 +14,16 @@ struct ContentView: View {
     @State private var current: PanelTarget?
     @State private var expandedID: ToggleID?
     @State private var highlight = 0
+    @State private var stripInset = PanelChrome.bottomInset(stripHeight: PanelChrome.fallbackStripHeight)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            FittingScroll(maxHeight: 520) {
+            FittingScroll(
+                maxHeight: maxScrollHeight,
+                bottomInset: stripInset,
+                scrollTarget: scrollTarget
+            ) {
                 Group {
                     if panel.viewMode == .grid {
                         GridPanel(
@@ -45,14 +51,26 @@ struct ContentView: View {
                         )
                     }
                 }
+            } bar: {
+                QuickActionStrip(
+                    controller: controller,
+                    isInteractive: isInteractive,
+                    blocked: controlsBlocked,
+                    current: current,
+                    a11yFocus: $a11yFocus
+                )
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: StripHeightKey.self, value: proxy.size.height)
+                    }
+                }
             }
-            QuickActionStrip(
-                controller: controller,
-                isInteractive: isInteractive,
-                blocked: controlsBlocked,
-                current: current,
-                a11yFocus: $a11yFocus
-            )
+            .onPreferenceChange(StripHeightKey.self) { measured in
+                let inset = PanelChrome.bottomInset(stripHeight: measured)
+                if inset > 0, inset != stripInset {
+                    stripInset = inset
+                }
+            }
             if showsStatus {
                 status
             }
@@ -159,6 +177,11 @@ struct ContentView: View {
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    private var scrollTarget: String? {
+        guard panel.viewMode == .list else { return nil }
+        return PanelScrollTarget.visible(expandedID: expandedID)
     }
 
     private var showsStatus: Bool {
@@ -324,28 +347,61 @@ private struct CommandShortcut: ViewModifier {
     }
 }
 
-private struct FittingScroll<Content: View>: View {
+private struct FittingScroll<Content: View, Bar: View>: View {
     var maxHeight: CGFloat
+    var bottomInset: CGFloat
+    var scrollTarget: String?
     @ViewBuilder var content: () -> Content
+    @ViewBuilder var bar: () -> Bar
     @State private var contentHeight: CGFloat = 1
 
     var body: some View {
-        ScrollView {
-            content()
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+        ScrollViewReader { proxy in
+            ScrollView {
+                content()
+                    .background {
+                        GeometryReader { geo in
+                            Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
+                        }
                     }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollClipDisabled(false)
+            .contentMargins(.bottom, bottomInset, for: .scrollContent)
+            .onPreferenceChange(ContentHeightKey.self) { measured in
+                let next = PanelChrome.contentHeight(measured)
+                if next > 1, next != contentHeight {
+                    contentHeight = next
                 }
+            }
+            .frame(
+                height: PanelChrome.fittedHeight(
+                    content: contentHeight,
+                    inset: bottomInset,
+                    maxHeight: maxHeight
+                )
+            )
+            .task(id: scrollTarget) {
+                guard let scrollTarget else { return }
+                await Task.yield()
+                proxy.scrollTo(scrollTarget, anchor: nil)
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .onPreferenceChange(ContentHeightKey.self) { contentHeight = max($0, 1) }
-        .frame(height: min(contentHeight, maxHeight))
+        .overlay(alignment: .bottom) {
+            bar()
+        }
     }
 }
 
 private struct ContentHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 1
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct StripHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }
@@ -392,8 +448,10 @@ struct QuickActionStrip: View {
         VStack(spacing: 1) {
             Image(systemName: action.systemImage)
                 .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.primary)
             Text(action.title)
                 .font(.caption2)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }

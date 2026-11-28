@@ -56,8 +56,8 @@ struct GridPanel: View {
                     HStack(spacing: 8) {
                         ForEach(run.ids) { id in
                             let on = ToggleActions.isOn(id, controller: controller) == true
-                            ToggleGlyph(symbol: id.symbol(isOn: on), size: 10)
-                                .foregroundStyle(on ? id.activeTint : Color.secondary.opacity(0.7))
+                            ToggleGlyph(symbol: id.symbol(isOn: on), size: 11)
+                                .foregroundStyle(on ? AnyShapeStyle(id.activeTint) : AnyShapeStyle(.secondary))
                                 .accessibilityHidden(true)
                         }
                     }
@@ -108,9 +108,10 @@ struct GridPanel: View {
                 Text(id.gridTitle)
                     .font(.caption2.weight(on ? .semibold : .regular))
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
+                    .lineLimit(GridTileLabel.lineLimit)
+                    .minimumScaleFactor(GridTileLabel.minimumScaleFactor)
+                    .allowsTightening(true)
+                    .frame(maxWidth: .infinity, minHeight: GridTileLabel.rowHeight, alignment: .center)
                     .foregroundStyle(.primary)
             }
             .padding(.vertical, 2)
