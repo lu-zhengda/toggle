@@ -69,8 +69,8 @@ enum PanelRefreshPolicy {
     static func shouldRefresh(_ event: PanelVisibility, isInteractive: Bool) -> Bool {
         guard isInteractive else { return false }
         switch event {
-        case .appeared, .becameVisible: true
-        case .hidden: false
+        case .appeared, .becameVisible: return true
+        case .hidden: return false
         }
     }
 }
