@@ -9,13 +9,11 @@ enum AutomationPermission {
         statuses.first { $0 != AutomationAccess.allowedStatus } ?? AutomationAccess.allowedStatus
     }
 
-    @MainActor
-    static func status() -> Int32 {
+    nonisolated static func status() -> Int32 {
         resolve(bundleIdentifiers.map(status(for:)))
     }
 
-    @MainActor
-    private static func status(for bundleIdentifier: String) -> Int32 {
+    nonisolated private static func status(for bundleIdentifier: String) -> Int32 {
         let descriptor = NSAppleEventDescriptor(bundleIdentifier: bundleIdentifier)
         return AEDeterminePermissionToAutomateTarget(
             descriptor.aeDesc,

@@ -66,9 +66,11 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual(PickQueue.enqueue(second, onto: [first], acceptsActions: false), [first, second])
         XCTAssertEqual(PickQueue.enqueue(first, onto: [], acceptsActions: true), [])
         XCTAssertEqual(PickQueue.enqueue(second, onto: [first], acceptsActions: true), [first, second])
-        XCTAssertFalse(ActionGate.accepts(isRefreshing: true, busyCount: 0))
-        XCTAssertFalse(ActionGate.accepts(isRefreshing: false, busyCount: 1))
-        XCTAssertTrue(ActionGate.accepts(isRefreshing: false, busyCount: 0))
+        XCTAssertTrue(ActionGate.accepts(busyCount: 0))
+        XCTAssertFalse(ActionGate.accepts(busyCount: 1))
+        XCTAssertFalse(PanelInteractivity.controlsBlocked(busyCount: 0))
+        XCTAssertTrue(PanelInteractivity.controlsBlocked(busyCount: 1))
+        XCTAssertNil(PanelChrome.refreshCaption)
     }
 
     func testAutomationNeedsEveryTarget() {

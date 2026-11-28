@@ -1,271 +1,199 @@
 import SwiftUI
 
-enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
-    case toggles
-    case general
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .toggles: "Toggles"
-        case .general: "General"
-        }
-    }
-}
-
 struct SettingsView: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
     @State private var page: SettingsPage = .toggles
     @State private var selectedID: ToggleID?
+    @State private var showPreview = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Picker("Page", selection: $page) {
-                ForEach(SettingsPage.allCases) { item in
-                    Text(item.title).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 240)
-            .accessibilityLabel("Settings page")
-            ScrollView {
-                detail
-                    .frame(maxWidth: 980, alignment: .leading)
-            }
-            .scrollIndicators(.hidden)
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(20)
-        .frame(minWidth: 880, minHeight: 560)
-        .navigationTitle("Toggle")
-        .onAppear(perform: refresh)
+        .frame(minWidth: 1040, minHeight: 720)
+        .onAppear {
+            Task { @MainActor in
+                await Task.yield()
+                showPreview = true
+                refresh()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refresh()
+            controller.refreshSettings()
+            controller.refresh()
         }
+        .onChange(of: page) { _, newPage in
+            if newPage == .general { controller.refreshSettings() }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(SettingsPage.allCases) { item in
+                Button {
+                    page = item
+                } label: {
+                    sidebarLabel(item)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(page == item ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 16)
+        .frame(width: 200)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.primary.opacity(0.04))
+    }
+
+    private func sidebarLabel(_ item: SettingsPage) -> some View {
+        HStack(spacing: 10) {
+            sidebarTile(item)
+            Text(item.title)
+                .font(.system(size: 13, weight: page == item ? .semibold : .regular))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background {
+            if page == item {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.10))
+            }
+        }
+    }
+
+    private func sidebarTile(_ item: SettingsPage) -> some View {
+        let color: Color = item == .toggles ? .blue : .gray
+        return Image(systemName: item.symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [color, color.opacity(0.72)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
     }
 
     @ViewBuilder
     private var detail: some View {
         switch page {
-        case .general: generalPage
-        case .toggles: togglesPage
-        }
-    }
-
-    private var generalPage: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            updatesSection
-            keepAwakePage
-            permissionsPage
-            aboutPage
-        }
-    }
-
-    private var updatesSection: some View {
-        SettingsGroup(title: "Updates") {
-            settingsRow {
-                if let status = controller.updateStatus {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Button(controller.isCheckingForUpdates ? "Checking…" : "Check Now") {
-                    controller.checkForUpdates()
-                }
-                .disabled(controller.isCheckingForUpdates)
-                Button("Open Releases") {
-                    controller.openLatestReleasePage()
-                }
-            }
+        case .toggles:
+            togglesPage
+        case .general:
+            generalPage
         }
     }
 
     private var togglesPage: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup(title: "Default view") {
-                settingsRow {
-                    Spacer(minLength: 8)
-                    Picker("Default view", selection: viewMode) {
-                        Text("Grid").tag(PanelViewMode.grid)
-                        Text("List").tag(PanelViewMode.list)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 160)
+        HStack(alignment: .top, spacing: 24) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    viewModePicker
+                    Spacer(minLength: 0)
                 }
-            }
-            HStack(alignment: .top, spacing: 20) {
-                SettingsGroup(title: "Order and visibility") {
-                    ForEach(panel.state.order) { id in
-                        orderRow(id)
-                    }
-                    HStack(spacing: 8) {
-                        Button("Move Up") { moveSelected(by: -1) }
-                            .keyboardShortcut(.upArrow, modifiers: [.option, .command])
-                            .disabled(!canMove(-1))
-                        Button("Move Down") { moveSelected(by: 1) }
-                            .keyboardShortcut(.downArrow, modifiers: [.option, .command])
-                            .disabled(!canMove(1))
-                        Spacer()
-                        Button("Restore Default") {
-                            panel.restoreOrderAndVisibility()
-                        }
-                    }
-                    .padding(10)
+                ScrollView {
+                    orderCard
                 }
-                .frame(minWidth: 340, maxWidth: .infinity, alignment: .leading)
-                previewPane
+                .scrollIndicators(.hidden)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            previewPane
         }
+        .padding(24)
     }
 
-    private var previewPane: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Preview")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-            PanelPreview(controller: controller, panel: panel)
-                .frame(width: 280, height: 520)
+    private var viewModePicker: some View {
+        Picker("Default view", selection: viewMode) {
+            ForEach(PanelViewMode.allCases) { mode in
+                Label(
+                    mode == .grid ? "Grid" : "List",
+                    systemImage: mode == .grid ? "square.grid.2x2" : "list.bullet"
+                )
+                .labelStyle(.iconOnly)
+                .tag(mode)
+            }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 120)
+        .accessibilityLabel("Default view")
     }
 
-    private var keepAwakePage: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup(title: "Durations") {
-                ForEach(KeepAwakeDuration.allCases) { duration in
-                    settingsRow {
-                        Toggle(duration.title, isOn: shownBinding(duration.rawValue))
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                            .accessibilityLabel(duration.title)
-                        Text(duration.title)
-                        Spacer(minLength: 8)
-                        if panel.state.keepAwakeMenu.defaultMinutes == duration.rawValue {
-                            Text("Default")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-                        } else {
-                            Button("Make default") {
-                                makeDefault(duration.rawValue)
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-            }
-            SettingsGroup(title: "While Keep Awake is on") {
-                settingsRow {
-                    Text("Prevent")
-                    Spacer(minLength: 8)
-                    Picker("Prevent", selection: $controller.keepAwakeMode) {
-                        Text("System").tag(KeepAwakeMode.systemSleep)
-                        Text("Display").tag(KeepAwakeMode.displaySleep)
-                        Text("Both").tag(KeepAwakeMode.both)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 190)
+    private var orderCard: some View {
+        VStack(spacing: 0) {
+            ForEach(preview.rows) { row in
+                orderRow(row)
+                if row.id != preview.rows.last?.id {
+                    hairline
                 }
             }
         }
-    }
-
-    private var permissionsPage: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup {
-                settingsRow {
-                    Text("Accessibility")
-                    Spacer(minLength: 8)
-                    statusPill(
-                        controller.accessibilityGranted ? "Granted" : "Needed",
-                        tint: controller.accessibilityGranted ? .green : .orange
-                    )
-                    Button("Open Settings") { controller.openAccessibilitySettings() }
-                        .accessibilityLabel("Open Accessibility Settings")
-                }
-                settingsRow {
-                    Text("Automation")
-                    Spacer(minLength: 8)
-                    statusPill(
-                        controller.automationAccess.title,
-                        tint: controller.automationAccess == .allowed ? .green : .orange
-                    )
-                    Button("Open Settings") { controller.openAutomationSettings() }
-                        .accessibilityLabel("Open Automation Settings")
-                }
-                settingsRow {
-                    Text("Launch at Login")
-                    Spacer(minLength: 8)
-                    if let status = controller.launchAtLoginStatus {
-                        statusPill(status, tint: .orange)
-                        Button("Open Settings") { controller.openLoginItemsSettings() }
-                            .accessibilityLabel("Open Login Items Settings")
-                    }
-                    Toggle("Launch at Login", isOn: Binding(
-                        get: { controller.launchAtLogin },
-                        set: { controller.setLaunchAtLogin($0) }
-                    ))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                }
-                settingsRow {
-                    Text("Bluetooth warning")
-                    Spacer(minLength: 8)
-                    if controller.bluetoothWarningSuppressed {
-                        Button("Re-enable") { controller.resetBluetoothWarning() }
-                    } else {
-                        statusPill("On", tint: .green)
-                    }
-                }
-            }
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
         }
     }
 
-    private var aboutPage: some View {
-        SettingsGroup {
-            settingsRow {
-                Text("Version")
-                Spacer(minLength: 8)
-                Text(controller.appVersionLabel)
-                    .foregroundStyle(.secondary)
-            }
-        }
+    private var preview: SettingsPreviewState {
+        SettingsPreview.make(state: panel.state, availability: controller.toggleAvailability)
     }
 
-    private func orderRow(_ id: ToggleID) -> some View {
-        let visible = panel.state.isVisible(id)
+    private func orderRow(_ row: SettingsOrderRow) -> some View {
+        let id = row.id
+        let visible = row.visible
         let available = controller.toggleAvailability.isDisplayed(id)
-        return settingsRow {
+        return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal")
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
-            ToggleGlyph(symbol: id.symbol(isOn: false), size: 11)
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(visible ? AnyShapeStyle(id.activeTint.gradient) : AnyShapeStyle(Color.gray.opacity(0.35))))
-                .accessibilityHidden(true)
+            ZStack {
+                Circle().fill(Color.gray.opacity(0.35))
+                if visible {
+                    Circle().fill(id.activeTint)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .overlay {
+                ToggleGlyph(symbol: id.symbol(isOn: false), size: 11)
+                    .foregroundStyle(.white)
+            }
+            .accessibilityHidden(true)
             Text(id.title)
+                .font(.system(size: 13))
                 .lineLimit(1)
             if id.hasDropdown {
-                QuietChevron(isOpen: false, includesHitArea: false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Menu")
+                Image(systemName: ChevronMark.symbol)
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
             Spacer(minLength: 4)
-            Toggle(id.title, isOn: Binding(
-                get: { panel.state.isVisible(id) },
-                set: { panel.setVisible(id, $0) }
-            ))
-            .toggleStyle(.checkbox)
-            .labelsHidden()
-            .accessibilityLabel("Show \(id.title)")
+            Button {
+                panel.setVisible(id, !visible)
+            } label: {
+                Image(systemName: VisibilityMark.symbol(isVisible: visible))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(visible ? Color.accentColor : Color.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(visible ? "Hide \(id.title)" : "Show \(id.title)")
         }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 36)
         .opacity(visible && available ? 1 : 0.45)
         .background(selectedID == id ? Color.accentColor.opacity(0.12) : Color.clear)
         .contentShape(Rectangle())
@@ -281,33 +209,243 @@ struct SettingsView: View {
         .accessibilityAction(named: "Move down") { panel.moveDown(id) }
     }
 
+    private var previewPane: some View {
+        Group {
+            if showPreview {
+                PanelPreview(controller: controller, panel: panel)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: 280, height: 560)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var generalPage: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                card {
+                    launchRow
+                    hairline
+                    permissionRow(
+                        symbol: "accessibility",
+                        title: "Accessibility",
+                        value: controller.accessibilityGranted ? "Granted" : "Needed",
+                        granted: controller.accessibilityGranted,
+                        action: controller.openAccessibilitySettings
+                    )
+                    hairline
+                    permissionRow(
+                        symbol: "gearshape.2",
+                        title: "Automation",
+                        value: controller.automationAccess.title,
+                        granted: controller.automationAccess == .allowed,
+                        action: controller.openAutomationSettings
+                    )
+                    if controller.bluetoothWarningSuppressed {
+                        hairline
+                        labeledRow(symbol: "dot.radiowaves.left.and.right", title: "Bluetooth warning") {
+                            Button("Re-enable") { controller.resetBluetoothWarning() }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                card {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "cup.and.saucer.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.brown)
+                                .frame(width: 20)
+                            Text("Keep Awake")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        durationChips
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    hairline
+                    labeledRow(symbol: "moon.zzz", title: "Prevent") {
+                        Picker("Prevent", selection: $controller.keepAwakeMode) {
+                            ForEach(KeepAwakeMode.allCases) { mode in
+                                Text(KeepAwakePresentation.preventTitle(mode)).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 220)
+                        .accessibilityLabel("Prevent")
+                    }
+                }
+                card {
+                    labeledRow(symbol: "info.circle", title: "Version") {
+                        Text(controller.appVersionLabel)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                    hairline
+                    Button {
+                        if UpdateStatusLabel.opensRelease(controller.updateStatus) {
+                            controller.openLatestReleasePage()
+                        } else {
+                            controller.checkForUpdates()
+                        }
+                    } label: {
+                        labeledRow(symbol: "arrow.triangle.2.circlepath", title: "Updates") {
+                            Text(UpdateStatusLabel.text(
+                                status: controller.updateStatus,
+                                isChecking: controller.isCheckingForUpdates
+                            ))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(controller.isCheckingForUpdates)
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(24)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var launchRow: some View {
+        labeledRow(symbol: "power", title: "Launch at Login") {
+            if let status = controller.launchAtLoginStatus {
+                Button {
+                    controller.openLoginItemsSettings()
+                } label: {
+                    statusPill(status, tint: .orange)
+                }
+                .buttonStyle(.plain)
+            }
+            Toggle("Launch at Login", isOn: Binding(
+                get: { controller.launchAtLogin },
+                set: { controller.setLaunchAtLogin($0) }
+            ))
+            .toggleStyle(.switch)
+            .labelsHidden()
+        }
+    }
+
+    private func permissionRow(
+        symbol: String,
+        title: String,
+        value: String,
+        granted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            labeledRow(symbol: symbol, title: title) {
+                statusPill(value, tint: granted ? .green : .orange)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var durationChips: some View {
+        HStack(spacing: 8) {
+            ForEach(KeepAwakeDuration.allCases) { duration in
+                durationChip(duration)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func durationChip(_ duration: KeepAwakeDuration) -> some View {
+        let minutes = duration.rawValue
+        let menu = panel.state.keepAwakeMenu
+        let shown = menu.enabled.contains(minutes)
+        let isDefault = menu.defaultMinutes == minutes
+        return Button {
+            applyChip(
+                DurationChip.edit(minutes: minutes, menu: menu, prefersDefault: false),
+                minutes: minutes
+            )
+        } label: {
+            HStack(spacing: 4) {
+                if isDefault {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.orange)
+                }
+                Text(KeepAwakePresentation.chipTitle(duration))
+                    .font(.system(size: 12, weight: shown ? .semibold : .regular))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background {
+                Capsule().fill(shown ? Color.accentColor.opacity(0.18) : Color.clear)
+            }
+            .overlay {
+                Capsule().strokeBorder(
+                    shown ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.18),
+                    lineWidth: 1
+                )
+            }
+            .foregroundStyle(shown ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Default") {
+                applyChip(.makeDefault, minutes: minutes)
+            }
+        }
+        .accessibilityLabel(KeepAwakePresentation.chipTitle(duration))
+        .accessibilityValue(isDefault ? "Default" : (shown ? "Shown" : "Hidden"))
+    }
+
+    private func applyChip(_ edit: DurationChipEdit, minutes: Int) {
+        switch edit {
+        case .shown(let shown):
+            panel.setKeepAwakeShown(minutes, shown)
+        case .makeDefault:
+            panel.setKeepAwakeDefault(minutes)
+            controller.defaultKeepAwakeMinutes = panel.state.keepAwakeMenu.defaultMinutes
+        }
+    }
+
+    private func labeledRow<Trailing: View>(
+        symbol: String,
+        title: String,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            Text(title)
+                .font(.system(size: 13))
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            }
+    }
+
+    private var hairline: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.08))
+            .frame(height: 1)
+            .padding(.leading, 14)
+    }
+
     private var viewMode: Binding<PanelViewMode> {
         Binding(
             get: { panel.viewMode },
             set: { panel.viewMode = $0 }
         )
-    }
-
-    private func shownBinding(_ minutes: Int) -> Binding<Bool> {
-        Binding(
-            get: { panel.state.keepAwakeMenu.enabled.contains(minutes) },
-            set: { panel.setKeepAwakeShown(minutes, $0) }
-        )
-    }
-
-    private func makeDefault(_ minutes: Int) {
-        panel.setKeepAwakeDefault(minutes)
-        controller.defaultKeepAwakeMinutes = panel.state.keepAwakeMenu.defaultMinutes
-    }
-
-    private func canMove(_ delta: Int) -> Bool {
-        guard let selectedID, let index = panel.state.order.firstIndex(of: selectedID) else { return false }
-        return panel.state.order.indices.contains(index + delta)
-    }
-
-    private func moveSelected(by delta: Int) {
-        guard let selectedID else { return }
-        if delta < 0 { panel.moveUp(selectedID) } else { panel.moveDown(selectedID) }
     }
 
     private func refresh() {
@@ -327,39 +465,6 @@ struct SettingsView: View {
             .padding(.vertical, 3)
             .background(Capsule().fill(tint.opacity(0.18)))
             .foregroundStyle(tint)
-    }
-}
-
-private struct SettingsGroup<Content: View>: View {
-    var title: String?
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            VStack(spacing: 0) {
-                content()
-            }
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-            }
-        }
-    }
-}
-
-private func settingsRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-    VStack(spacing: 0) {
-        HStack(spacing: 8) {
-            content()
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 32)
-        Divider().padding(.leading, 12)
     }
 }
 

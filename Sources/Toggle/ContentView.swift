@@ -6,9 +6,9 @@ struct ContentView: View {
     @ObservedObject var panel: TogglePanelModel
     var isInteractive = true
     var maxScrollHeight: CGFloat = 520
+    var openSettings: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var modeNamespace
     @FocusState private var panelFocused: Bool
@@ -92,9 +92,6 @@ struct ContentView: View {
             menu = DropdownInteraction()
             measurement = PanelMeasurement()
         }
-        .onChange(of: controller.isRefreshing) { _, _ in
-            deliverPendingPick()
-        }
         .onChange(of: controller.busyActions) { _, _ in
             deliverPendingPick()
         }
@@ -171,9 +168,9 @@ struct ContentView: View {
 
     private var status: some View {
         HStack(spacing: 6) {
-            if controller.isRefreshing {
+            if let caption = PanelChrome.refreshCaption {
                 ProgressView().controlSize(.small)
-                Text("Refreshing…")
+                Text(caption)
             } else if !controller.busyActions.isEmpty {
                 ProgressView().controlSize(.small)
                 Text("Applying…")
@@ -201,11 +198,11 @@ struct ContentView: View {
     }
 
     private var showsStatus: Bool {
-        controller.isRefreshing || !controller.busyActions.isEmpty || controller.feedback != nil
+        PanelChrome.refreshCaption != nil || !controller.busyActions.isEmpty || controller.feedback != nil
     }
 
     private var controlsBlocked: Bool {
-        !controller.hasLoadedState || controller.isRefreshing || !controller.busyActions.isEmpty
+        PanelInteractivity.controlsBlocked(busyCount: controller.busyActions.count)
     }
 
     private var displayedIDs: [ToggleID] {
@@ -347,7 +344,7 @@ struct ContentView: View {
     }
 
     private var acceptsActions: Bool {
-        ActionGate.accepts(isRefreshing: controller.isRefreshing, busyCount: controller.busyActions.count)
+        ActionGate.accepts(busyCount: controller.busyActions.count)
     }
 
     private func deliverPendingPick() {

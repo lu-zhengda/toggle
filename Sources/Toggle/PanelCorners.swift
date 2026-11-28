@@ -18,45 +18,82 @@ struct PanelCorners: NSViewRepresentable {
         }
 
         private func apply() {
-            guard let window, let frame = window.contentView?.superview else { return }
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.hasShadow = false
-            clearBacking(window.contentView)
-            clearBacking(frame)
-            frame.wantsLayer = true
-            guard let layer = frame.layer else { return }
-            layer.backgroundColor = NSColor.clear.cgColor
-            layer.isOpaque = false
-            layer.cornerRadius = 26
-            layer.cornerCurve = .continuous
-            layer.masksToBounds = false
-            layer.borderWidth = 0
-            layer.shadowColor = NSColor.black.cgColor
-            layer.shadowOpacity = 0.28
-            layer.shadowRadius = 16
-            layer.shadowOffset = .zero
-            if frame.bounds.width > 1, frame.bounds.height > 1 {
-                layer.shadowPath = CGPath(
-                    roundedRect: frame.bounds,
-                    cornerWidth: 26,
-                    cornerHeight: 26,
-                    transform: nil
-                )
-            }
+            guard let window else { return }
+            PanelSurface.prepare(window)
         }
+    }
+}
 
-        private func clearBacking(_ view: NSView?) {
-            guard let view else { return }
-            view.wantsLayer = true
-            view.layer?.backgroundColor = NSColor.clear.cgColor
-            view.layer?.isOpaque = false
-            guard let effect = view as? NSVisualEffectView else { return }
-            effect.state = .inactive
-            effect.material = .popover
+enum PanelSurface {
+    static let cornerRadius: CGFloat = 26
+
+    static func prepare(_ window: NSWindow) {
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        guard let frame = window.contentView?.superview else { return }
+        clearLayer(frame)
+        guard let layer = frame.layer else { return }
+        layer.cornerRadius = cornerRadius
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = false
+        layer.borderWidth = 0
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOpacity = 0.28
+        layer.shadowRadius = 16
+        layer.shadowOffset = .zero
+        if frame.bounds.width > 1, frame.bounds.height > 1 {
+            layer.shadowPath = CGPath(
+                roundedRect: frame.bounds,
+                cornerWidth: cornerRadius,
+                cornerHeight: cornerRadius,
+                transform: nil
+            )
+        }
+        guard let content = window.contentView else { return }
+        clipToGlass(content)
+        clearBackings(in: content, matching: content.bounds.size)
+        clearBackings(in: frame, matching: content.bounds.size, skipping: content)
+    }
+
+    static func clipToGlass(_ view: NSView) {
+        clearLayer(view)
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        if let effect = view as? NSVisualEffectView {
+            effect.state = .followsWindowActiveState
             effect.isEmphasized = false
             effect.blendingMode = .behindWindow
         }
+    }
+
+    private static func clearBackings(in root: NSView, matching size: NSSize, skipping skip: NSView? = nil) {
+        for subview in root.subviews where subview !== skip {
+            if covers(subview, size: size) || isHostingView(subview) || subview is NSVisualEffectView {
+                clipToGlass(subview)
+            } else {
+                clearLayer(subview)
+            }
+            clearBackings(in: subview, matching: size)
+        }
+    }
+
+    private static func covers(_ view: NSView, size: NSSize) -> Bool {
+        guard size.width > 1, size.height > 1 else { return false }
+        let bounds = view.bounds.size
+        guard bounds.width > 1, bounds.height > 1 else { return false }
+        return bounds.width + 1 >= size.width && bounds.height + 1 >= size.height
+    }
+
+    private static func isHostingView(_ view: NSView) -> Bool {
+        String(describing: type(of: view)).contains("HostingView")
+    }
+
+    private static func clearLayer(_ view: NSView) {
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        view.layer?.isOpaque = false
     }
 }
 

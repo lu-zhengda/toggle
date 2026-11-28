@@ -7,16 +7,18 @@ struct ToggleApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            ContentView(controller: controller, panel: panel)
+            ContentView(
+                controller: controller,
+                panel: panel,
+                openSettings: {
+                    SettingsWindowPresenter.shared.show(controller: controller, panel: panel)
+                }
+            )
         } label: {
             menuBarImage
                 .accessibilityLabel(menuBarAccessibilityLabel)
         }
         .menuBarExtraStyle(.window)
-
-        Settings {
-            SettingsView(controller: controller, panel: panel)
-        }
     }
 
     private var menuBarImage: Image {

@@ -121,9 +121,23 @@ enum PickQueue {
     }
 }
 
+enum PanelInteractivity {
+    static func controlsBlocked(busyCount: Int) -> Bool {
+        busyCount > 0
+    }
+
+    static func acceptsActions(busyCount: Int) -> Bool {
+        busyCount == 0
+    }
+}
+
+enum PanelChrome {
+    static let refreshCaption: String? = nil
+}
+
 enum ActionGate {
-    static func accepts(isRefreshing: Bool, busyCount: Int) -> Bool {
-        !isRefreshing && busyCount == 0
+    static func accepts(busyCount: Int) -> Bool {
+        PanelInteractivity.acceptsActions(busyCount: busyCount)
     }
 }
 
