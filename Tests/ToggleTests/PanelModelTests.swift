@@ -140,9 +140,10 @@ final class PanelModelTests: XCTestCase {
         let runs = state.sectionRuns(in: ids)
         XCTAssertEqual(
             runs.map(\.section),
-            [.connectivity, .displayAndSound, .focusAndPower]
+            [.connectivity, .displayAndSound, .focusAndPower, .actions]
         )
         XCTAssertEqual(runs[0].ids, [.wifi, .bluetooth, .airDrop])
+        XCTAssertEqual(runs.last?.ids, ToggleID.actionOrder)
     }
 
     func testInterleavedOrderSplitsSectionRuns() {
