@@ -11,6 +11,12 @@ final class PanelFrameStore {
         guard frame.width > 1, frame.height > 1 else { return }
         frames[id] = frame
     }
+
+    func replace(_ frames: [String: CGRect]) {
+        for (id, frame) in frames {
+            update(id, frame)
+        }
+    }
 }
 
 enum PanelFrameID {
@@ -35,39 +41,43 @@ enum PanelFrameID {
     static func cell(_ id: ToggleID) -> String { "cell-\(id.rawValue)" }
 }
 
-extension View {
-    @ViewBuilder
-    func reportPanelFrame(_ id: String, to store: PanelFrameStore?) -> some View {
-        if let store {
-            background {
-                PanelFrameReader(id: id, store: store)
-            }
-        } else {
-            self
-        }
+private struct PanelFrameKey: PreferenceKey {
+    static var defaultValue: [String: Anchor<CGRect>] { [:] }
+
+    static func reduce(
+        value: inout [String: Anchor<CGRect>],
+        nextValue: () -> [String: Anchor<CGRect>]
+    ) {
+        value.merge(nextValue()) { _, new in new }
     }
 }
 
-private struct PanelFrameReader: View {
-    var id: String
-    var store: PanelFrameStore
-
-    var body: some View {
-        GeometryReader { proxy in
-            let frame = proxy.frame(in: .named(PanelFrameSpace.name))
-            PanelFrameCommit(id: id, frame: frame, store: store)
+extension View {
+    @ViewBuilder
+    func reportPanelFrame(_ id: String, to store: PanelFrameStore?) -> some View {
+        if store == nil {
+            self
+        } else {
+            anchorPreference(key: PanelFrameKey.self, value: .bounds) { [id: $0] }
         }
-        .allowsHitTesting(false)
+    }
+
+    func resolvePanelFrames(into store: PanelFrameStore?) -> some View {
+        overlayPreferenceValue(PanelFrameKey.self) { anchors in
+            GeometryReader { proxy in
+                let frames = anchors.mapValues { proxy[$0] }
+                PanelFrameCommit(frames: frames, store: store)
+            }
+        }
     }
 }
 
 private struct PanelFrameCommit: View {
-    var id: String
-    var frame: CGRect
-    var store: PanelFrameStore
+    var frames: [String: CGRect]
+    var store: PanelFrameStore?
 
     var body: some View {
-        let _ = store.update(id, frame)
+        let _ = store?.replace(frames)
         return Color.clear.allowsHitTesting(false)
     }
 }

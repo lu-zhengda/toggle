@@ -365,7 +365,7 @@ final class PanelChromeTests: XCTestCase {
             }
         }
         XCTFail(
-            "could not orient upright \(upright) flipped \(flipped) title \(title) origin \(String(describing: components(origin ?? .clear))) middle \(String(describing: components(middle ?? .clear))) peak \(peak) at \(peakAt)"
+            "could not orient upright \(upright) flipped \(flipped) title \(title) card \(String(describing: frames["card-0"])) origin \(String(describing: components(origin ?? .clear))) middle \(String(describing: components(middle ?? .clear))) peak \(peak) at \(peakAt)"
         )
         return false
     }
@@ -637,6 +637,7 @@ private struct PanelBitmapHost: View {
         .padding(12)
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .coordinateSpace(name: PanelFrameSpace.name)
+        .resolvePanelFrames(into: store)
         .environment(\.colorScheme, scheme)
         .transaction { $0.disablesAnimations = true }
     }
