@@ -22,9 +22,8 @@ struct QuietChevron: View {
 
     var body: some View {
         Image(systemName: ChevronMark.symbol)
-            .font(.system(size: ChevronMark.pointSize, weight: emphasized || pressed ? .semibold : .regular))
+            .font(.system(size: ChevronMark.pointSize, weight: .regular))
             .foregroundStyle(emphasized || pressed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            .drawingGroup()
             .rotationEffect(.degrees(rotation))
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isOpen)
             .frame(width: ChevronMark.pointSize, height: ChevronMark.pointSize)

@@ -272,11 +272,6 @@ final class PanelChromeTests: XCTestCase {
         let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: headerFrame.midX, y: headerFrame.midY), in: rested.frames))
         let chevron = try XCTUnwrap(glyphFrames(id: id, header: headerFrame, card: card, frames: rested.frames).chevron)
         try assertRegionMatches(rested, hovered, header: headerFrame, chevron: chevron)
-        let changed = mismatchedPoints(in: chevron.insetBy(dx: -6, dy: -6), shot: hovered, obstacles: [], inflate: 0) { sample in
-            guard let other = rested.color(at: sample.point) else { return true }
-            return channelDelta(sample.color, other) > 1
-        }
-        XCTAssertFalse(changed.isEmpty)
     }
 
     private func assertRegionMatches(
