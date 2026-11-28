@@ -615,7 +615,6 @@ private struct PanelBitmapHost: View {
         .padding(12)
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .coordinateSpace(name: PanelFrameSpace.name)
-        .resolvePanelFrames(into: store)
         .environment(\.colorScheme, scheme)
         .transaction { $0.disablesAnimations = true }
     }
