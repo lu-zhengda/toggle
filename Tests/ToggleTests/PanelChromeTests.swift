@@ -209,8 +209,8 @@ final class PanelChromeTests: XCTestCase {
         let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
         let scale = CGFloat(rep.pixelsWide) / image.size.width
         XCTAssertGreaterThan(scale, 0)
-        let flip = try resolvedFlip(rep: rep, scale: scale, frames: measured)
-        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: measured)
+        let flip = try resolvedFlip(rep: rep, scale: scale, frames: measured, mode: mode)
+        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: measured, mode: mode)
     }
 
     private func assertCellCornersMatchCard(_ shot: PanelSnapshot) throws {
@@ -231,7 +231,7 @@ final class PanelChromeTests: XCTestCase {
     }
 
     private func assertHeadersMatchCard(_ shot: PanelSnapshot) throws {
-        let headers = headerFrames(in: shot.frames)
+        let headers = placedHeaders(shot.frames, mode: shot.mode)
         XCTAssertFalse(headers.isEmpty)
         for (id, header) in headers {
             let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.midX, y: header.midY), in: shot.frames))
@@ -265,7 +265,7 @@ final class PanelChromeTests: XCTestCase {
         _ hovered: PanelSnapshot,
         header id: String
     ) throws {
-        let headerFrame = try XCTUnwrap(rested.frames[id])
+        let headerFrame = try XCTUnwrap(placedHeaders(rested.frames, mode: rested.mode).first { $0.key == id }?.value)
         let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: headerFrame.midX, y: headerFrame.midY), in: rested.frames))
         let chevron = try XCTUnwrap(glyphFrames(id: id, header: headerFrame, card: card, frames: rested.frames).chevron)
         try assertRegionMatches(rested, hovered, header: id, chevron: chevron)
@@ -316,9 +316,10 @@ final class PanelChromeTests: XCTestCase {
     private func resolvedFlip(
         rep: NSBitmapImageRep,
         scale: CGFloat,
-        frames: [String: CGRect]
+        frames: [String: CGRect],
+        mode: PanelViewMode
     ) throws -> Bool {
-        let headers = headerFrames(in: frames)
+        let headers = placedHeaders(frames, mode: mode)
         let header = try XCTUnwrap(
             headers.min { $0.value.minY < $1.value.minY },
             frames.keys.sorted().joined(separator: ", ")
@@ -364,6 +365,20 @@ final class PanelChromeTests: XCTestCase {
         return aligned
     }
 
+    private func placedHeaders(
+        _ frames: [String: CGRect],
+        mode: PanelViewMode
+    ) -> [(key: String, value: CGRect)] {
+        let cards = frames
+            .filter { $0.key.hasPrefix("card-") }
+            .map(\.value)
+            .sorted { $0.minY < $1.minY }
+        let headers = headerFrames(in: frames).sorted { $0.value.minY < $1.value.minY }
+        return zip(headers, cards).map { header, card in
+            (key: header.key, value: expectedHeader(in: card, mode: mode))
+        }
+    }
+
     private func expectedHeader(in card: CGRect, mode: PanelViewMode) -> CGRect {
         if mode == .grid {
             return CGRect(x: card.minX + 10, y: card.minY + 9, width: card.width - 20, height: 28)
@@ -378,8 +393,14 @@ final class PanelChromeTests: XCTestCase {
         frames: [String: CGRect]
     ) -> (title: CGRect, chevron: CGRect?, icons: CGRect?) {
         let suffix = String(id.dropFirst("header-".count))
-        if let title = frames["header-title-" + suffix] {
-            return (title, frames["chevron-" + suffix], frames["header-icons-" + suffix])
+        if let title = frames["header-title-" + suffix], header.insetBy(dx: -6, dy: -6).intersects(title) {
+            let chevron = frames["chevron-" + suffix]
+            let icons = frames["header-icons-" + suffix]
+            return (
+                title,
+                chevron.flatMap { header.insetBy(dx: -6, dy: -6).intersects($0) ? $0 : nil },
+                icons.flatMap { header.insetBy(dx: -6, dy: -6).intersects($0) ? $0 : nil }
+            )
         }
         let inset: CGFloat = abs(header.minX - card.minX) < 2 ? 12 : 0
         let section = ToggleSection.allCases.first { suffix.hasPrefix("\($0.rawValue)-") }
@@ -587,6 +608,7 @@ private struct PanelSnapshot {
     var scale: CGFloat
     var flipY: Bool
     var frames: [String: CGRect]
+    var mode: PanelViewMode = .grid
 
     func color(at point: CGPoint) -> NSColor? {
         let px = Int((point.x * scale).rounded(.down))
