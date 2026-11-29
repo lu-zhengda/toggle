@@ -230,22 +230,15 @@ enum GridTileLabel {
         noWiderThan upper: CGFloat
     ) -> CGFloat? {
         guard upper > 1 else { return nil }
-        var low: CGFloat = 1
-        var high = upper
-        var match: CGFloat?
-        while high - low > 0.25 {
-            let mid = (low + high) / 2
-            let lines = laidOutLines(text, font: font, width: mid, lineLimit: lineLimit)
+        var probe = upper
+        while probe >= 10 {
+            let lines = laidOutLines(text, font: font, width: probe, lineLimit: lineLimit)
             if lines == expected {
-                match = mid
-                low = mid
-            } else if lines.count < expected.count {
-                high = mid
-            } else {
-                high = mid
+                return probe
             }
+            probe -= 0.5
         }
-        return match
+        return nil
     }
 
     private struct LineFragment {

@@ -143,35 +143,48 @@ final class PanelLayoutTests: XCTestCase {
         let plainDock = ToggleID.dockAutohide.gridTitle
         let dock = GridTileLabel.display(plainDock)
         for font in fonts {
-            let width = try XCTUnwrap(
-                GridTileLabel.widthShowingLines(
-                    ["Dock Auto-", "hide"],
-                    in: plainDock,
-                    font: font,
-                    lineLimit: GridTileLabel.lineLimit,
-                    noWiderThan: upper
-                ),
-                ToggleID.dockAutohide.rawValue
-            )
             for id in ToggleID.defaultOrder {
                 let text = GridTileLabel.display(id.gridTitle)
                 XCTAssertTrue(
                     GridTileLabel.wrapsOnlyAtSpaces(
                         text,
                         font: font,
-                        width: width,
+                        width: upper,
                         lineLimit: GridTileLabel.lineLimit
                     ),
                     id.rawValue
                 )
             }
-            let lines = GridTileLabel.laidOutLines(
-                dock,
-                font: font,
-                width: width,
-                lineLimit: GridTileLabel.lineLimit
+            let width = try XCTUnwrap(
+                GridTileLabel.widthShowingLines(
+                    ["Dock", "Auto\u{2011}hide"],
+                    in: dock,
+                    font: font,
+                    lineLimit: GridTileLabel.lineLimit,
+                    noWiderThan: upper
+                ),
+                ToggleID.dockAutohide.rawValue
             )
-            XCTAssertEqual(lines, ["Dock", "Auto\u{2011}hide"], ToggleID.dockAutohide.rawValue)
+            XCTAssertEqual(
+                GridTileLabel.laidOutLines(
+                    dock,
+                    font: font,
+                    width: width,
+                    lineLimit: GridTileLabel.lineLimit
+                ),
+                ["Dock", "Auto\u{2011}hide"],
+                ToggleID.dockAutohide.rawValue
+            )
+            XCTAssertEqual(
+                GridTileLabel.laidOutLines(
+                    plainDock,
+                    font: font,
+                    width: width,
+                    lineLimit: GridTileLabel.lineLimit
+                ),
+                ["Dock Auto-", "hide"],
+                ToggleID.dockAutohide.rawValue
+            )
         }
     }
 
