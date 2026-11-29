@@ -246,12 +246,10 @@ final class PanelChromeTests: XCTestCase {
         }
         let live = NSHostingView(
             rootView: ContentView(controller: controller, panel: panel, isInteractive: false)
-                .environment(\.accessibilityReduceTransparency, true)
         )
         let previewHost = NSHostingView(
             rootView: SettingsPanelPreview(controller: controller, panel: panel)
                 .frame(width: 360, height: 1400)
-                .environment(\.accessibilityReduceTransparency, true)
         )
         let window = borderlessPanel()
         window.setContentSize(NSSize(width: 360, height: 1400))
@@ -755,8 +753,7 @@ final class PanelChromeTests: XCTestCase {
 
     private func listedLabels(in view: NSView) -> [String] {
         var labels: [String] = []
-        let label = view.accessibilityLabel()
-        if !label.isEmpty {
+        if let label = view.accessibilityLabel(), !label.isEmpty {
             labels.append("\(type(of: view)) \(label)")
         }
         for subview in view.subviews {
