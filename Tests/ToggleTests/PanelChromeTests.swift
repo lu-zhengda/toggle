@@ -172,6 +172,104 @@ final class PanelChromeTests: XCTestCase {
         }
     }
 
+    func testSelectedSegmentHighlightMatchesFirstRenderAfterSectionCollapse() throws {
+        let session = try openSurface(interactive: false, installSurface: true)
+        let first = try fittedSnapshot(session)
+        let firstHeight = session.host.bounds.height
+        try assertHighlightPresent(first)
+        for section in ToggleSection.allCases {
+            toggle(section, on: session.panel)
+            let collapsed = try fittedSnapshot(session)
+            XCTAssertGreaterThan(abs(session.host.bounds.height - firstHeight), 8, "\(section)")
+            try assertHighlightMatches(first, collapsed)
+            try assertHighlightPresent(collapsed)
+            toggle(section, on: session.panel)
+            let expanded = try fittedSnapshot(session)
+            XCTAssertEqual(session.host.bounds.height, firstHeight, accuracy: 2, "\(section)")
+            try assertHighlightMatches(first, expanded)
+            try assertHighlightPresent(expanded)
+        }
+        let shrunk = max(firstHeight - 12, 120)
+        session.window.setContentSize(NSSize(width: session.host.bounds.width, height: shrunk))
+        session.host.layoutSubtreeIfNeeded()
+        session.window.layoutIfNeeded()
+        PanelSurface.prepare(session.window)
+        session.host.displayIfNeeded()
+        let duringResize = try fittedSnapshot(session, fit: false)
+        try assertHighlightMatches(first, duringResize)
+        try assertHighlightPresent(duringResize)
+        session.panel.viewMode = .list
+        _ = try fittedSnapshot(session)
+        session.panel.viewMode = .grid
+        let returned = try fittedSnapshot(session)
+        try assertHighlightMatches(first, returned)
+        session.host.removeFromSuperview()
+    }
+
+    func testOffIconCirclesMatchAcrossFirstRenderInteractionAndSectionToggle() throws {
+        let session = try openSurface(interactive: false, installSurface: true)
+        let first = try fittedSnapshot(session)
+        let ids = try offPlateIDs(first)
+        XCTAssertTrue(ids.contains(.airDrop))
+        XCTAssertTrue(ids.contains(.screenSaver))
+        try assertOffPlatesMatch(first, ids)
+        session.panel.viewMode = .grid
+        if let control = control(in: session.host, identifier: "section-header-actions-0") {
+            control.performClick(nil)
+            control.performClick(nil)
+        }
+        session.panel.hover(.tile(.screenSaver))
+        session.panel.notePanelClosed()
+        let afterClick = try fittedSnapshot(session)
+        try assertOffPlatesMatch(first, ids, later: afterClick)
+        for section in ToggleSection.allCases {
+            toggle(section, on: session.panel)
+            toggle(section, on: session.panel)
+            let afterToggle = try fittedSnapshot(session)
+            try assertOffPlatesMatch(first, ids, later: afterToggle)
+        }
+        PanelSurface.prepare(session.window)
+        session.host.displayIfNeeded()
+        let afterPrepare = try fittedSnapshot(session, fit: false)
+        try assertOffPlatesMatch(first, ids, later: afterPrepare)
+        session.host.removeFromSuperview()
+    }
+
+    func testPreviewAndLivePanelDrawMatchingOffIconCircles() throws {
+        let live = try openSurface(interactive: false, installSurface: true)
+        let previewPanel = try expandedPanel()
+        let previewStore = PanelFrameStore()
+        let previewHost = NSHostingView(
+            rootView: SettingsPanelPreview(
+                controller: SystemController(),
+                panel: previewPanel,
+                frameStore: previewStore
+            )
+            .environment(\.colorScheme, .dark)
+        )
+        let previewWindow = try mount(previewHost, size: NSSize(width: 360, height: 3600))
+        let previewSession = SurfaceSession(
+            panel: previewPanel,
+            store: previewStore,
+            window: previewWindow,
+            host: previewHost
+        )
+        let liveShot = try fittedSnapshot(live)
+        let previewShot = try fittedSnapshot(previewSession)
+        let ids = try offPlateIDs(liveShot).filter { previewShot.frames[PanelFrameID.plate($0)] != nil }
+        XCTAssertTrue(ids.contains(.airDrop))
+        XCTAssertTrue(ids.contains(.screenSaver))
+        for id in ids {
+            let liveLift = try XCTUnwrap(plateLift(liveShot, id))
+            let previewLift = try XCTUnwrap(plateLift(previewShot, id))
+            XCTAssertGreaterThan(liveLift, 0.03, "\(id)")
+            XCTAssertGreaterThan(previewLift, 0.03, "\(id)")
+            XCTAssertEqual(liveLift, previewLift, accuracy: 0.04, "\(id)")
+        }
+        live.host.removeFromSuperview()
+        previewHost.removeFromSuperview()
+    }
+
     func testHoverPlateIsAFaintFlatFill() throws {
         XCTAssertGreaterThanOrEqual(HoverPlateMetrics.opacity, 0.06)
         XCTAssertLessThanOrEqual(HoverPlateMetrics.opacity, 0.10)
@@ -285,6 +383,220 @@ final class PanelChromeTests: XCTestCase {
         ] {
             XCTAssertTrue(content.contains(call), call)
         }
+    }
+
+    private struct SurfaceSession {
+        var panel: TogglePanelModel
+        var store: PanelFrameStore
+        var window: NSWindow
+        var host: NSView
+    }
+
+    private func expandedPanel() throws -> TogglePanelModel {
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        for section in ToggleSection.allCases where panel.state.collapsed.contains(section) {
+            panel.toggleCollapsed(section)
+        }
+        panel.viewMode = .grid
+        return panel
+    }
+
+    private func openSurface(interactive: Bool, installSurface: Bool) throws -> SurfaceSession {
+        let panel = try expandedPanel()
+        let store = PanelFrameStore()
+        let host = NSHostingView(
+            rootView: SurfaceHost(
+                controller: SystemController(),
+                panel: panel,
+                store: store,
+                scheme: .dark,
+                interactive: interactive,
+                installSurface: installSurface
+            )
+        )
+        let window = try mount(host, size: NSSize(width: 340, height: 900))
+        return SurfaceSession(panel: panel, store: store, window: window, host: host)
+    }
+
+    private func mount(_ host: NSView, size: NSSize) throws -> NSWindow {
+        _ = NSApplication.shared
+        let window = borderlessPanel()
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = window.appearance
+        window.setContentSize(size)
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        window.orderFrontRegardless()
+        return window
+    }
+
+    private func fittedSnapshot(_ session: SurfaceSession, fit: Bool = true) throws -> PanelSnapshot {
+        if fit {
+            for _ in 0..<2 {
+                session.host.layoutSubtreeIfNeeded()
+                session.window.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+                guard let root = session.store.root, root.width > 1, root.height > 1 else { continue }
+                let size = NSSize(width: ceil(root.width), height: ceil(root.height))
+                let current = session.host.bounds.size
+                guard abs(current.width - size.width) > 1 || abs(current.height - size.height) > 1 else { continue }
+                session.window.setContentSize(size)
+                session.host.frame = NSRect(origin: .zero, size: size)
+            }
+        }
+        session.host.layoutSubtreeIfNeeded()
+        session.window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        session.host.layoutSubtreeIfNeeded()
+        session.window.displayIfNeeded()
+        PanelSurface.prepare(session.window)
+        session.host.displayIfNeeded()
+        let measured = alignedFrames(session.store.localFrames(), mode: session.panel.viewMode)
+        XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
+        let captured = try XCTUnwrap(capture(session.host))
+        let flip = try resolvedFlip(
+            rep: captured.rep,
+            scale: captured.scale,
+            frames: measured,
+            mode: session.panel.viewMode
+        )
+        return PanelSnapshot(
+            rep: captured.rep,
+            scale: captured.scale,
+            flipY: flip,
+            frames: measured,
+            mode: session.panel.viewMode
+        )
+    }
+
+    private func toggle(_ section: ToggleSection, on panel: TogglePanelModel) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            panel.toggleCollapsed(section)
+        }
+    }
+
+    private func control(in view: NSView, identifier: String) -> NSControl? {
+        if view.accessibilityIdentifier() == identifier, let control = view as? NSControl {
+            return control
+        }
+        for subview in view.subviews {
+            if let found = control(in: subview, identifier: identifier) { return found }
+        }
+        return nil
+    }
+
+    private func assertHighlightPresent(
+        _ shot: PanelSnapshot,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let grid = try XCTUnwrap(shot.frames[PanelFrameID.mode(.grid)], file: file, line: line)
+        let list = try XCTUnwrap(shot.frames[PanelFrameID.mode(.list)], file: file, line: line)
+        let delta = meanRingDelta(shot, grid, list)
+        XCTAssertGreaterThan(delta, 6, "grid \(grid) list \(list)", file: file, line: line)
+    }
+
+    private func assertHighlightMatches(
+        _ first: PanelSnapshot,
+        _ next: PanelSnapshot,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let grid = try XCTUnwrap(first.frames[PanelFrameID.mode(.grid)], file: file, line: line)
+        let later = try XCTUnwrap(next.frames[PanelFrameID.mode(.grid)], file: file, line: line)
+        let samples = ringPoints(in: grid)
+        XCTAssertGreaterThan(samples.count, 20, file: file, line: line)
+        var mismatches: [CGPoint] = []
+        for point in samples {
+            let other = CGPoint(x: later.minX + (point.x - grid.minX), y: later.minY + (point.y - grid.minY))
+            guard let before = first.color(at: point), let after = next.color(at: other) else {
+                mismatches.append(point)
+                continue
+            }
+            if channelDelta(before, after) > 1 {
+                mismatches.append(point)
+                if mismatches.count == 6 { break }
+            }
+        }
+        XCTAssertTrue(
+            mismatches.isEmpty,
+            mismatches.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "),
+            file: file,
+            line: line
+        )
+    }
+
+    private func meanRingDelta(_ shot: PanelSnapshot, _ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
+        var total: CGFloat = 0
+        var count: CGFloat = 0
+        for point in ringPoints(in: lhs) {
+            let mapped = CGPoint(x: rhs.minX + (point.x - lhs.minX), y: rhs.minY + (point.y - lhs.minY))
+            guard let left = shot.color(at: point), let right = shot.color(at: mapped) else { continue }
+            total += channelDelta(left, right)
+            count += 1
+        }
+        guard count > 0 else { return 0 }
+        return total / count
+    }
+
+    private func ringPoints(in rect: CGRect) -> [CGPoint] {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let limit = min(rect.width, rect.height) / 2 - 1
+        return points(in: rect).filter { point in
+            let dx = point.x - center.x
+            let dy = point.y - center.y
+            let distance = (dx * dx + dy * dy).squareRoot()
+            return distance >= 10 && distance <= limit
+        }
+    }
+
+    private func offPlateIDs(_ shot: PanelSnapshot) throws -> [ToggleID] {
+        let ids = ToggleID.allCases.filter { shot.frames[PanelFrameID.plate($0)] != nil }
+        XCTAssertFalse(ids.isEmpty, shot.frames.keys.sorted().joined(separator: ", "))
+        return ids
+    }
+
+    private func assertOffPlatesMatch(
+        _ first: PanelSnapshot,
+        _ ids: [ToggleID],
+        later: PanelSnapshot? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let reference = try XCTUnwrap(plateLift(first, .screenSaver), file: file, line: line)
+        XCTAssertGreaterThan(reference, 0.03, file: file, line: line)
+        for id in ids {
+            let lift = try XCTUnwrap(plateLift(first, id), "\(id)", file: file, line: line)
+            XCTAssertEqual(lift, reference, accuracy: 0.025, "\(id)", file: file, line: line)
+            guard let later else { continue }
+            let again = try XCTUnwrap(plateLift(later, id), "\(id)", file: file, line: line)
+            XCTAssertEqual(again, reference, accuracy: 0.025, "\(id)", file: file, line: line)
+            let before = try XCTUnwrap(plateColor(first, id), "\(id)", file: file, line: line)
+            let after = try XCTUnwrap(plateColor(later, id), "\(id)", file: file, line: line)
+            XCTAssertLessThanOrEqual(channelDelta(before, after), 2, "\(id)", file: file, line: line)
+        }
+    }
+
+    private func plateLift(_ shot: PanelSnapshot, _ id: ToggleID) -> CGFloat? {
+        guard let inner = plateColor(shot, id), let outer = plateGap(shot, id) else { return nil }
+        return luminance(inner) - luminance(outer)
+    }
+
+    private func plateColor(_ shot: PanelSnapshot, _ id: ToggleID) -> NSColor? {
+        guard let plate = shot.frames[PanelFrameID.plate(id)] else { return nil }
+        return shot.color(at: CGPoint(x: plate.midX, y: plate.minY + 4))
+    }
+
+    private func plateGap(_ shot: PanelSnapshot, _ id: ToggleID) -> NSColor? {
+        guard let plate = shot.frames[PanelFrameID.plate(id)] else { return nil }
+        return shot.color(at: CGPoint(x: plate.midX, y: plate.maxY + 2))
+    }
+
+    private func luminance(_ color: NSColor) -> CGFloat {
+        guard let parts = components(color) else { return 0 }
+        return (parts[0] + parts[1] + parts[2]) / 3
     }
 
     private func render(
@@ -849,6 +1161,31 @@ private struct PanelSnapshot {
         let y = flipY ? (rep.pixelsHigh - 1 - py) : py
         guard y >= 0, y < rep.pixelsHigh else { return nil }
         return rep.colorAt(x: px, y: y)
+    }
+}
+
+private struct SurfaceHost: View {
+    @ObservedObject var controller: SystemController
+    @ObservedObject var panel: TogglePanelModel
+    var store: PanelFrameStore
+    var scheme: ColorScheme
+    var interactive: Bool
+    var installSurface: Bool
+
+    var body: some View {
+        ContentView(
+            controller: controller,
+            panel: panel,
+            isInteractive: interactive,
+            maxScrollHeight: 4000,
+            frameStore: store
+        )
+        .background {
+            if installSurface {
+                PanelCorners()
+            }
+        }
+        .environment(\.colorScheme, scheme)
     }
 }
 

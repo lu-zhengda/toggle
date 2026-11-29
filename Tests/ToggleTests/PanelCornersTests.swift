@@ -62,6 +62,39 @@ final class PanelCornersTests: XCTestCase {
     }
 
     @MainActor
+    func testPrepareKeepsPartialContentFills() throws {
+        _ = NSApplication.shared
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 584),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let content = try XCTUnwrap(panel.contentView)
+        let plate = NSView(frame: NSRect(x: 48, y: 64, width: 38, height: 38))
+        let segment = NSView(frame: NSRect(x: 120, y: 64, width: 28, height: 28))
+        let chip = NSVisualEffectView(frame: NSRect(x: 180, y: 60, width: 64, height: 32))
+        content.addSubview(plate)
+        content.addSubview(segment)
+        content.addSubview(chip)
+        paint(plate, alpha: 0.09, radius: 19)
+        paint(segment, alpha: 0.22, radius: 14)
+        chip.wantsLayer = true
+        chip.layer?.cornerRadius = 16
+        chip.layer?.backgroundColor = CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: 0.22)
+        PanelSurface.prepare(panel)
+        XCTAssertEqual(plate.layer?.cornerRadius ?? 0, 19, accuracy: 0.01)
+        XCTAssertEqual(segment.layer?.cornerRadius ?? 0, 14, accuracy: 0.01)
+        XCTAssertEqual(chip.layer?.cornerRadius ?? 0, 16, accuracy: 0.01)
+        XCTAssertEqual(plate.layer?.backgroundColor?.alpha ?? 0, 0.09, accuracy: 0.01)
+        XCTAssertEqual(segment.layer?.backgroundColor?.alpha ?? 0, 0.22, accuracy: 0.01)
+        let full = try XCTUnwrap(content.layer)
+        XCTAssertEqual(full.cornerRadius, PanelSurface.cornerRadius)
+        XCTAssertEqual(full.backgroundColor?.alpha ?? 1, 0, accuracy: 0.001)
+        XCTAssertTrue(full.masksToBounds)
+    }
+
+    @MainActor
     func testPreparedSurfaceLeavesNoLayerShadow() throws {
         _ = NSApplication.shared
         let windows: [NSWindow] = [
@@ -92,6 +125,13 @@ final class PanelCornersTests: XCTestCase {
             XCTAssertFalse(window.hasShadow)
             assertNoShadow(from: content)
         }
+    }
+
+    @MainActor
+    private func paint(_ view: NSView, alpha: CGFloat, radius: CGFloat) {
+        view.wantsLayer = true
+        view.layer?.cornerRadius = radius
+        view.layer?.backgroundColor = CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: alpha)
     }
 
     private func seedShadow(_ layer: CALayer?) {

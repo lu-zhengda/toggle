@@ -53,6 +53,12 @@ enum PanelFrameID {
     static func cell(_ id: ToggleID) -> String { "cell-\(id.rawValue)" }
 
     static func label(_ id: ToggleID) -> String { "label-\(id.rawValue)" }
+
+    static func plate(_ id: ToggleID) -> String { "plate-\(id.rawValue)" }
+
+    static let viewSwitch = "view-switch"
+
+    static func mode(_ mode: PanelViewMode) -> String { "mode-\(mode.rawValue)" }
 }
 
 extension View {

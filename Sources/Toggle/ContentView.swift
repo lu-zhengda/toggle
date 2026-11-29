@@ -7,10 +7,10 @@ struct ContentView: View {
     var isInteractive = true
     var maxScrollHeight: CGFloat = 520
     var openSettings: () -> Void = {}
+    var frameStore: PanelFrameStore? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Namespace private var modeNamespace
     @FocusState private var panelFocused: Bool
     @AccessibilityFocusState private var a11yFocus: PanelTarget?
     @State private var current: PanelTarget?
@@ -36,7 +36,8 @@ struct ContentView: View {
                             runs: runs,
                             isInteractive: isInteractive,
                             blocked: controlsBlocked,
-                            a11yFocus: $a11yFocus
+                            a11yFocus: $a11yFocus,
+                            frameStore: frameStore
                         )
                     } else {
                         ListPanel(
@@ -49,7 +50,8 @@ struct ContentView: View {
                             highlight: highlight,
                             a11yFocus: $a11yFocus,
                             onToggleExpand: toggleExpanded,
-                            onPick: pick
+                            onPick: pick,
+                            frameStore: frameStore
                         )
                     }
                 }
@@ -60,6 +62,7 @@ struct ContentView: View {
         }
         .padding(12)
         .frame(width: panel.viewMode == .list ? 320 : 340)
+        .reportPanelRoot(to: frameStore)
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: PanelSizeKey.self, value: proxy.size)
@@ -158,10 +161,13 @@ struct ContentView: View {
         .padding(2)
         .adaptiveGlass(in: Capsule())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: panel.viewMode)
+        .accessibilityIdentifier(PanelFrameID.viewSwitch)
+        .reportPanelFrame(PanelFrameID.viewSwitch, to: frameStore)
     }
 
     private func modeButton(_ mode: PanelViewMode, symbol: String, key: KeyEquivalent) -> some View {
         let title = mode == .grid ? "Grid" : "List"
+        let selected = panel.viewMode == mode
         return Button {
             panel.viewMode = mode
         } label: {
@@ -169,18 +175,19 @@ struct ContentView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .frame(width: 28, height: 28)
                 .background {
-                    if panel.viewMode == mode {
+                    if selected {
                         Capsule()
                             .fill(Color.accentColor.opacity(reduceTransparency ? 0.35 : 0.22))
-                            .matchedGeometryEffect(id: "panel-mode", in: modeNamespace)
                     }
                 }
                 .contentShape(Capsule())
+                .reportPanelFrame(PanelFrameID.mode(mode), to: frameStore)
         }
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
-        .accessibilityAddTraits(panel.viewMode == mode ? .isSelected : [])
+        .accessibilityIdentifier(PanelFrameID.mode(mode))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .modifier(CommandShortcut(enabled: isInteractive, key: key))
     }
 

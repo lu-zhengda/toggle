@@ -136,9 +136,11 @@ struct GridPanel: View {
                         Circle().fill(
                             lit
                                 ? AnyShapeStyle(id.activeTint.gradient)
-                                : AnyShapeStyle(Color.primary.opacity(0.09))
+                                : AnyShapeStyle(Color.primary.opacity(IconPlate.offOpacity))
                         )
                     }
+                    .compositingGroup()
+                    .reportPanelFrame(PanelFrameID.plate(id), to: frameStore)
                     .overlay {
                         if contrast == .increased {
                             Circle().strokeBorder(
@@ -187,6 +189,10 @@ struct TileHighlightStyle: ButtonStyle {
             }
             .focusEffectDisabled()
     }
+}
+
+enum IconPlate {
+    static let offOpacity = 0.09
 }
 
 enum HoverPlateMetrics {

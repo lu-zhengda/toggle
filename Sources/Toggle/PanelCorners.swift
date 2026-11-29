@@ -42,8 +42,8 @@ enum PanelSurface {
         clearShadow(on: layer)
         guard let content = window.contentView else { return }
         clipToGlass(content)
-        clearBackings(in: content, matching: content.bounds.size)
-        clearBackings(in: frame, matching: content.bounds.size, skipping: content)
+        clearBackings(in: content, matching: content.bounds.size, clearsPartial: false)
+        clearBackings(in: frame, matching: content.bounds.size, skipping: content, clearsPartial: true)
         clearShadowChain(from: content)
         clearShadows(in: frame)
     }
@@ -94,14 +94,19 @@ enum PanelSurface {
         }
     }
 
-    private static func clearBackings(in root: NSView, matching size: NSSize, skipping skip: NSView? = nil) {
+    private static func clearBackings(
+        in root: NSView,
+        matching size: NSSize,
+        skipping skip: NSView? = nil,
+        clearsPartial: Bool
+    ) {
         for subview in root.subviews where subview !== skip {
-            if covers(subview, size: size) || isHostingView(subview) || subview is NSVisualEffectView {
+            if covers(subview, size: size) {
                 clipToGlass(subview)
-            } else {
+            } else if clearsPartial {
                 clearLayer(subview)
             }
-            clearBackings(in: subview, matching: size)
+            clearBackings(in: subview, matching: size, clearsPartial: clearsPartial)
         }
     }
 
@@ -110,10 +115,6 @@ enum PanelSurface {
         let bounds = view.bounds.size
         guard bounds.width > 1, bounds.height > 1 else { return false }
         return bounds.width + 1 >= size.width && bounds.height + 1 >= size.height
-    }
-
-    private static func isHostingView(_ view: NSView) -> Bool {
-        String(describing: type(of: view)).contains("HostingView")
     }
 
     private static func clearLayer(_ view: NSView) {

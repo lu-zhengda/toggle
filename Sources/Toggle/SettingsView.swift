@@ -506,12 +506,19 @@ struct SettingsView: View {
 struct SettingsPanelPreview: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
+    var frameStore: PanelFrameStore? = nil
     @State private var natural = CGSize(width: 340, height: 640)
 
     var body: some View {
         GeometryReader { geo in
             let scale = PanelPreviewLayout.scale(natural: natural, available: geo.size)
-            ContentView(controller: controller, panel: panel, isInteractive: false, maxScrollHeight: 4000)
+            ContentView(
+                controller: controller,
+                panel: panel,
+                isInteractive: false,
+                maxScrollHeight: 4000,
+                frameStore: frameStore
+            )
                 .fixedSize()
                 .background {
                     GeometryReader { proxy in
