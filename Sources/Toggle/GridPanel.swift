@@ -150,7 +150,7 @@ struct GridPanel: View {
                         }
                     }
                     .accessibilityHidden(true)
-                Text(id.gridTitle)
+                Text(GridTileLabel.display(id.gridTitle))
                     .font(.caption2.weight(lit ? .semibold : .regular))
                     .multilineTextAlignment(.center)
                     .lineLimit(GridTileLabel.lineLimit)

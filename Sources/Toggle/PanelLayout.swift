@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import CoreText
 import Foundation
 
 struct DropdownInteraction: Equatable {
@@ -174,6 +176,103 @@ enum GridTileLabel {
     static let horizontalPadding: CGFloat = 3
     static let rowHeight: CGFloat = 28
     static let columns = 4
+    static let defaultPanelWidth: CGFloat = 340
+    static let panelContentPadding: CGFloat = 12
+    static let cardHorizontalPadding: CGFloat = 10
+    private static let nonBreakingHyphen = "\u{2011}"
+
+    static func display(_ title: String) -> String {
+        title.replacingOccurrences(of: "-", with: nonBreakingHyphen)
+    }
+
+    static func textWidth(panelWidth: CGFloat = defaultPanelWidth) -> CGFloat {
+        let gridWidth = panelWidth - panelContentPadding * 2 - cardHorizontalPadding * 2
+        let cellWidth = (gridWidth - columnSpacing * CGFloat(columns - 1)) / CGFloat(columns)
+        return cellWidth - horizontalPadding * 2
+    }
+
+    static func gridFont(emphasized: Bool) -> NSFont {
+        let size = NSFont.preferredFont(forTextStyle: .caption2).pointSize
+        return emphasized
+            ? NSFont.systemFont(ofSize: size, weight: .semibold)
+            : NSFont.systemFont(ofSize: size, weight: .regular)
+    }
+
+    static func laidOutLines(
+        _ text: String,
+        font: NSFont,
+        width: CGFloat,
+        lineLimit: Int
+    ) -> [String] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: paragraph,
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let setter = CTFramesetterCreateWithAttributedString(attributed)
+        let lineHeight = font.ascender - font.descender + font.leading
+        let height = lineHeight * CGFloat(max(lineLimit, 1))
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil)
+        let frame = CTFramesetterCreateFrame(
+            setter,
+            CFRange(location: 0, length: attributed.length),
+            path,
+            nil
+        )
+        let ctLines = CTFrameGetLines(frame) as NSArray as? [CTLine] ?? []
+        return ctLines.compactMap { line in
+            let range = CTLineGetStringRange(line)
+            guard range.length > 0 else { return nil }
+            let piece = (text as NSString).substring(with: NSRange(location: range.location, length: range.length))
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    static func lineStarts(for text: String, font: NSFont, width: CGFloat, lineLimit: Int) -> [Int] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: paragraph,
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let setter = CTFramesetterCreateWithAttributedString(attributed)
+        let lineHeight = font.ascender - font.descender + font.leading
+        let height = lineHeight * CGFloat(max(lineLimit, 1))
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil)
+        let frame = CTFramesetterCreateFrame(
+            setter,
+            CFRange(location: 0, length: attributed.length),
+            path,
+            nil
+        )
+        let ctLines = CTFrameGetLines(frame) as NSArray as? [CTLine] ?? []
+        return ctLines.map { CTLineGetStringRange($0).location }
+    }
+
+    static func wrapsOnlyAtSpaces(
+        _ text: String,
+        font: NSFont,
+        width: CGFloat,
+        lineLimit: Int
+    ) -> Bool {
+        let starts = lineStarts(for: text, font: font, width: width, lineLimit: lineLimit)
+        let utf16 = text.utf16
+        for start in starts.dropFirst() {
+            guard start > 0, start <= utf16.count else { return false }
+            let index = utf16.index(utf16.startIndex, offsetBy: start)
+            let prior = utf16.index(before: index)
+            if utf16[prior] != 32 {
+                return false
+            }
+        }
+        return true
+    }
 }
 
 enum ChevronMark {

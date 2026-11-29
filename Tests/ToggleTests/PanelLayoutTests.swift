@@ -133,6 +133,36 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertLessThan(GridTileLabel.rowHeight, 40)
     }
 
+    func testGridLabelLineBreaksOnlyAtSpaces() {
+        let width = GridTileLabel.textWidth()
+        XCTAssertGreaterThan(width, 40)
+        let fonts = [GridTileLabel.gridFont(emphasized: false), GridTileLabel.gridFont(emphasized: true)]
+        for font in fonts {
+            for id in ToggleID.defaultOrder {
+                let text = GridTileLabel.display(id.gridTitle)
+                XCTAssertTrue(
+                    GridTileLabel.wrapsOnlyAtSpaces(
+                        text,
+                        font: font,
+                        width: width,
+                        lineLimit: GridTileLabel.lineLimit
+                    ),
+                    id.rawValue
+                )
+            }
+        }
+        let dock = GridTileLabel.display(ToggleID.dockAutohide.gridTitle)
+        for font in fonts {
+            let lines = GridTileLabel.laidOutLines(
+                dock,
+                font: font,
+                width: width,
+                lineLimit: GridTileLabel.lineLimit
+            )
+            XCTAssertEqual(lines, ["Dock", "Auto\u{2011}hide"], ToggleID.dockAutohide.rawValue)
+        }
+    }
+
     @MainActor
     func testGridLabelsKeepAGapAtDefaultWidth() throws {
         _ = NSApplication.shared
