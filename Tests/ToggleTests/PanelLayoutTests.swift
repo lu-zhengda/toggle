@@ -156,7 +156,7 @@ final class PanelLayoutTests: XCTestCase {
                 )
             }
             let width = GridTileLabel.minStackedLineWidth(
-                ["Dock", "Auto\u{2011}hide"],
+                ["Dock Auto-", "hide"],
                 font: font
             )
             XCTAssertEqual(

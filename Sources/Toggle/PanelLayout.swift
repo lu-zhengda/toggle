@@ -252,9 +252,9 @@ enum GridTileLabel {
         let storage = NSTextStorage(string: text, attributes: attributes)
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)
-        let lineHeight = font.ascender - font.descender + font.leading
-        let height = lineHeight * CGFloat(max(lineLimit, 1))
-        let container = NSTextContainer(size: CGSize(width: width, height: height))
+        let container = NSTextContainer(
+            size: CGSize(width: width, height: .greatestFiniteMagnitude)
+        )
         container.lineFragmentPadding = 0
         container.maximumNumberOfLines = lineLimit
         container.lineBreakMode = .byWordWrapping
