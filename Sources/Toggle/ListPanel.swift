@@ -12,6 +12,7 @@ struct ListPanel: View {
     var onToggleExpand: (ToggleID) -> Void
     var onPick: (ToggleID, DropdownOption) -> Void
     var frameStore: PanelFrameStore? = nil
+    var rasterColor: Color? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -25,21 +26,34 @@ struct ListPanel: View {
     }
 
     private func sectionCard(_ run: ToggleRun, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(run.section.title.uppercased())
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .reportPanelFrame(PanelFrameID.headerTitle(run.section, index), to: frameStore)
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .reportPanelFrame(PanelFrameID.header(run.section, index), to: frameStore)
-            ForEach(run.ids) { id in
-                row(id)
+        plated(
+            VStack(alignment: .leading, spacing: 0) {
+                Text(run.section.title.uppercased())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .reportPanelFrame(PanelFrameID.headerTitle(run.section, index), to: frameStore)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .reportPanelFrame(PanelFrameID.header(run.section, index), to: frameStore)
+                ForEach(run.ids) { id in
+                    row(id)
+                }
             }
-        }
-        .modifier(SectionRasterPlate())
+        )
         .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
+    }
+
+    @ViewBuilder
+    private func plated<V: View>(_ content: V) -> some View {
+        if let rasterColor {
+            content.background {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(rasterColor)
+            }
+        } else {
+            content
+        }
     }
 
     private func row(_ id: ToggleID) -> some View {

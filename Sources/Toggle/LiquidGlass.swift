@@ -77,26 +77,3 @@ struct AdaptiveGlassModifier<S: InsettableShape>: ViewModifier {
     }
     #endif
 }
-
-private struct SectionRasterColorKey: EnvironmentKey {
-    static let defaultValue: Color? = nil
-}
-
-extension EnvironmentValues {
-    var sectionRasterColor: Color? {
-        get { self[SectionRasterColorKey.self] }
-        set { self[SectionRasterColorKey.self] = newValue }
-    }
-}
-
-struct SectionRasterPlate: ViewModifier {
-    @Environment(\.sectionRasterColor) private var color
-
-    func body(content: Content) -> some View {
-        if let color {
-            content.background(color)
-        } else {
-            content
-        }
-    }
-}

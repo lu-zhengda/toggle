@@ -456,8 +456,33 @@ final class PanelChromeTests: XCTestCase {
         let flipped = score(true)
         if upright >= flipped, upright > 8 { return false }
         if flipped > 8 { return true }
-        XCTFail("could not orient upright \(upright) flipped \(flipped) title \(title)")
+        let suffix = String(header.key.dropFirst("header-".count))
+        let measured = frames["header-title-" + suffix]
+        XCTFail(
+            "could not orient upright \(upright) flipped \(flipped) title \(title) measured \(String(describing: measured)) card \(cardContrast(rep: rep, scale: scale, card: card))"
+        )
         return false
+    }
+
+    private func cardContrast(rep: NSBitmapImageRep, scale: CGFloat, card: CGRect) -> CGFloat {
+        func peak(_ flip: Bool) -> CGFloat {
+            let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: [:])
+            guard let base = probe.color(at: CGPoint(x: card.minX + 4, y: card.minY + 4)) else { return -1 }
+            var best: CGFloat = 0
+            var y = card.minY
+            while y < card.maxY {
+                var x = card.minX
+                while x < card.maxX {
+                    if let sample = probe.color(at: CGPoint(x: x, y: y)) {
+                        best = max(best, channelDelta(base, sample))
+                    }
+                    x += 8
+                }
+                y += 8
+            }
+            return best
+        }
+        return max(peak(false), peak(true))
     }
 
     private func alignedFrames(_ frames: [String: CGRect], mode: PanelViewMode) -> [String: CGRect] {
@@ -783,7 +808,8 @@ private struct PanelBitmapHost: View {
                     isInteractive: false,
                     blocked: false,
                     a11yFocus: $focus,
-                    frameStore: store
+                    frameStore: store,
+                    rasterColor: scheme == .dark ? Color.black : Color.white
                 )
             } else {
                 ListPanel(
@@ -797,7 +823,8 @@ private struct PanelBitmapHost: View {
                     a11yFocus: $focus,
                     onToggleExpand: { _ in },
                     onPick: { _, _ in },
-                    frameStore: store
+                    frameStore: store,
+                    rasterColor: scheme == .dark ? Color.black : Color.white
                 )
             }
         }
@@ -805,7 +832,6 @@ private struct PanelBitmapHost: View {
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .background(scheme == .dark ? Color.black : Color.white)
         .coordinateSpace(name: PanelFrameSpace.name)
-        .environment(\.sectionRasterColor, scheme == .dark ? Color.black : Color.white)
         .reportPanelRoot(to: store)
         .environment(\.colorScheme, scheme)
         .transaction { $0.disablesAnimations = true }
