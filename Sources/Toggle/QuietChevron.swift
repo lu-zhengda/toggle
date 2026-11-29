@@ -24,8 +24,9 @@ struct QuietChevron: View {
         Image(systemName: ChevronMark.symbol)
             .font(.system(size: ChevronMark.pointSize, weight: .regular))
             .foregroundStyle(emphasized || pressed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            .rotationEffect(.degrees(rotation))
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isOpen)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { content in
+                content.rotationEffect(.degrees(rotation))
+            }
             .frame(width: ChevronMark.pointSize, height: ChevronMark.pointSize)
             .padding(.trailing, includesHitArea ? ChevronMark.trailingGap : 0)
             .frame(

@@ -84,6 +84,12 @@ struct ContentView: View {
             }
         }
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .background(alignment: .topLeading) {
+            PanelIdentityMarker()
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+        }
+        .accessibilityIdentifier(PanelChrome.identifier)
         .onContinuousHover { phase in
             guard case .active = phase else { return }
             panel.notePointerLocation(NSEvent.mouseLocation)
@@ -136,7 +142,8 @@ struct ContentView: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == .chrome(action)))
+        .buttonStyle(TileHighlightStyle(hovered: panel.hovered == .chrome(action)))
+        .hoverEffectDisabled()
         .modifier(PanelHoverTrack(target: .chrome(action), panel: panel))
         .help(action.accessibilityLabel)
         .accessibilityLabel(action.accessibilityLabel)
@@ -388,6 +395,24 @@ struct ContentView: View {
             current = focusMap.moved(nil, direction: .down)
             a11yFocus = current
         }
+    }
+}
+
+struct PanelIdentityMarker: NSViewRepresentable {
+    func makeNSView(context: Context) -> MarkerView {
+        let view = MarkerView(frame: .zero)
+        view.identifier = NSUserInterfaceItemIdentifier(PanelChrome.identifier)
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        return view
+    }
+
+    func updateNSView(_ nsView: MarkerView, context: Context) {
+        nsView.identifier = NSUserInterfaceItemIdentifier(PanelChrome.identifier)
+    }
+
+    final class MarkerView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

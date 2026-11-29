@@ -77,24 +77,3 @@ struct AdaptiveGlassModifier<S: InsettableShape>: ViewModifier {
     }
     #endif
 }
-
-struct PanelCardBackground: View {
-    var cornerRadius: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Self.fill(colorScheme))
-    }
-
-    static func fill(_ colorScheme: ColorScheme) -> Color {
-        switch colorScheme {
-        case .dark:
-            Color.white.opacity(0.04)
-        case .light:
-            Color.black.opacity(0.04)
-        @unknown default:
-            Color.primary.opacity(0.04)
-        }
-    }
-}

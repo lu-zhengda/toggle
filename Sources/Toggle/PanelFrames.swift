@@ -51,6 +51,8 @@ enum PanelFrameID {
     }
 
     static func cell(_ id: ToggleID) -> String { "cell-\(id.rawValue)" }
+
+    static func label(_ id: ToggleID) -> String { "label-\(id.rawValue)" }
 }
 
 extension View {

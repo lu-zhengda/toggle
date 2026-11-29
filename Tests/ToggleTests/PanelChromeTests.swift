@@ -153,6 +153,118 @@ final class PanelChromeTests: XCTestCase {
         }
     }
 
+    func testSectionCardMatchesFirstRenderAfterCollapse() throws {
+        let controller = SystemController()
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            let panel = TogglePanelModel(defaults: try freshDefaults())
+            for section in panel.state.collapsed {
+                panel.toggleCollapsed(section)
+            }
+            let first = try render(controller, mode: .grid, scheme: scheme, hovered: nil, prepared: panel)
+            let before = try cardProbe(first)
+            panel.toggleCollapsed(.connectivity)
+            panel.toggleCollapsed(.connectivity)
+            let second = try render(controller, mode: .grid, scheme: scheme, hovered: nil, prepared: panel)
+            let after = try cardProbe(second)
+            XCTAssertLessThanOrEqual(channelDelta(before.inside, after.inside), 1, "\(scheme)")
+            XCTAssertLessThanOrEqual(channelDelta(before.inside, before.gutter), 1, "\(scheme) first")
+            XCTAssertLessThanOrEqual(channelDelta(after.inside, after.gutter), 1, "\(scheme) cycled")
+        }
+        try assertRetainedCardStaysClear(controller)
+    }
+
+    func testHoverPlateIsAFaintFlatFill() throws {
+        XCTAssertGreaterThanOrEqual(HoverPlateMetrics.opacity, 0.06)
+        XCTAssertLessThanOrEqual(HoverPlateMetrics.opacity, 0.10)
+        XCTAssertGreaterThan(HoverPlateMetrics.pressedOpacity, HoverPlateMetrics.opacity)
+        XCTAssertLessThanOrEqual(HoverPlateMetrics.pressedOpacity, 0.14)
+        let grid = try String(contentsOf: sourcesDirectory().appendingPathComponent("GridPanel.swift"), encoding: .utf8)
+        let plate = try plateSource(grid)
+        for banned in ["glassEffect", "Material", "stroke", "border", "shadow", "NSVisualEffect"] {
+            XCTAssertFalse(plate.localizedCaseInsensitiveContains(banned), banned)
+        }
+        _ = NSApplication.shared
+        let plateView = HoverPlate(pressed: false)
+            .frame(width: 90, height: 56)
+            .padding(10)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: plateView)
+        renderer.scale = 1
+        renderer.isOpaque = true
+        renderer.proposedSize = ProposedViewSize(width: 110, height: 76)
+        let image = try XCTUnwrap(renderer.nsImage)
+        let rep = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        let center = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))
+        let edge = try XCTUnwrap(rep.colorAt(x: Int(Double(rep.pixelsWide) * 0.16), y: rep.pixelsHigh / 2))
+        XCTAssertLessThanOrEqual(channelDelta(center, edge), 1)
+        let parts = try XCTUnwrap(components(center))
+        let luminance = (parts[0] + parts[1] + parts[2]) / 3
+        XCTAssertGreaterThan(luminance, 0.04)
+        XCTAssertLessThan(luminance, 0.14)
+        let host = NSHostingView(rootView: HoverPlate(pressed: false).frame(width: 90, height: 56))
+        host.frame = NSRect(x: 0, y: 0, width: 90, height: 56)
+        let window = borderlessPanel()
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        host.displayIfNeeded()
+        XCTAssertFalse(containsVisualEffect(host))
+        assertNoPlateShadow(host)
+        host.removeFromSuperview()
+    }
+
+    func testSettingsPreviewMatchesTheLivePanel() throws {
+        let settings = try String(
+            contentsOf: sourcesDirectory().appendingPathComponent("SettingsView.swift"),
+            encoding: .utf8
+        )
+        let content = try String(
+            contentsOf: sourcesDirectory().appendingPathComponent("ContentView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(content.contains("GridPanel("))
+        XCTAssertTrue(content.contains("ListPanel("))
+        XCTAssertTrue(content.contains("PanelIdentityMarker()"))
+        XCTAssertFalse(settings.contains("PanelCardBackground"))
+        XCTAssertFalse(settings.contains("struct PanelPreview"))
+        guard let previewStart = settings.range(of: "struct SettingsPanelPreview"),
+              let previewEnd = settings.range(of: "private struct PreviewSizeKey") else {
+            XCTFail("missing settings preview")
+            return
+        }
+        let preview = settings[previewStart.lowerBound..<previewEnd.lowerBound]
+        XCTAssertTrue(preview.contains("ContentView("))
+        XCTAssertFalse(preview.contains("GridPanel("))
+        XCTAssertFalse(preview.contains("ListPanel("))
+        XCTAssertFalse(preview.contains("RoundedRectangle"))
+        _ = NSApplication.shared
+        let controller = SystemController()
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        for section in panel.state.collapsed {
+            panel.toggleCollapsed(section)
+        }
+        let live = NSHostingView(
+            rootView: ContentView(controller: controller, panel: panel, isInteractive: false)
+                .environment(\.accessibilityReduceTransparency, true)
+        )
+        let previewHost = NSHostingView(
+            rootView: SettingsPanelPreview(controller: controller, panel: panel)
+                .frame(width: 360, height: 1400)
+                .environment(\.accessibilityReduceTransparency, true)
+        )
+        let window = borderlessPanel()
+        window.setContentSize(NSSize(width: 360, height: 1400))
+        for host in [live as NSView, previewHost as NSView] {
+            host.frame = NSRect(x: 0, y: 0, width: 360, height: 1400)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.layoutIfNeeded()
+            XCTAssertTrue(containsPanelIdentity(host))
+        }
+        live.removeFromSuperview()
+    }
+
     func testLabelledControlsDoNotDeclareHelp() throws {
         let root = try sourcesDirectory()
         let grid = try String(contentsOf: root.appendingPathComponent("GridPanel.swift"), encoding: .utf8)
@@ -182,14 +294,20 @@ final class PanelChromeTests: XCTestCase {
         _ controller: SystemController,
         mode: PanelViewMode,
         scheme: ColorScheme,
-        hovered: PanelHoverTarget?
+        hovered: PanelHoverTarget?,
+        prepared: TogglePanelModel? = nil
     ) throws -> PanelSnapshot {
         _ = NSApplication.shared
-        let panel = TogglePanelModel(defaults: try freshDefaults())
-        panel.viewMode = mode
-        for section in panel.state.collapsed {
-            panel.toggleCollapsed(section)
+        let panel: TogglePanelModel
+        if let prepared {
+            panel = prepared
+        } else {
+            panel = TogglePanelModel(defaults: try freshDefaults())
+            for section in panel.state.collapsed {
+                panel.toggleCollapsed(section)
+            }
         }
+        panel.viewMode = mode
         if let hovered { panel.hover(hovered) }
         let store = PanelFrameStore()
         let width: CGFloat = mode == .list ? 320 : 340
@@ -530,6 +648,147 @@ final class PanelChromeTests: XCTestCase {
         ]
     }
 
+    private func cardProbe(_ shot: PanelSnapshot) throws -> (inside: NSColor, gutter: NSColor) {
+        let card = try XCTUnwrap(shot.frames["card-0"])
+        XCTAssertGreaterThan(card.minX, 6)
+        let inside = try XCTUnwrap(shot.color(at: CGPoint(x: card.minX + 28, y: card.minY + 4)))
+        let gutter = try XCTUnwrap(shot.color(at: CGPoint(x: card.minX - 6, y: card.minY + 16)))
+        return (inside, gutter)
+    }
+
+    private func assertRetainedCardStaysClear(_ controller: SystemController) throws {
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        for section in panel.state.collapsed {
+            panel.toggleCollapsed(section)
+        }
+        let host = NSHostingView(rootView: CardCycleHost(controller: controller, panel: panel))
+        let window = borderlessPanel()
+        window.setContentSize(NSSize(width: 340, height: 980))
+        host.frame = NSRect(x: 0, y: 0, width: 340, height: 980)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        pump(0.05)
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        let before = try XCTUnwrap(bitmap(of: host))
+        try assertCardPaddingMatchesGutter(before, scale: CGFloat(before.pixelsWide) / host.bounds.width)
+        for _ in 0..<2 {
+            let button = try XCTUnwrap(sectionHeader(in: host), listedLabels(in: host).joined(separator: ", "))
+            button.performClick(nil)
+            pump(0.2)
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+        }
+        let after = try XCTUnwrap(bitmap(of: host))
+        try assertCardPaddingMatchesGutter(after, scale: CGFloat(after.pixelsWide) / host.bounds.width)
+        host.removeFromSuperview()
+    }
+
+    private func assertCardPaddingMatchesGutter(_ rep: NSBitmapImageRep, scale: CGFloat) throws {
+        let width = rep.pixelsWide
+        let height = rep.pixelsHigh
+        var topY = 0
+        var best = 0
+        for y in 0..<height {
+            var red = 0
+            var x = 0
+            let step = max(width / 30, 1)
+            while x < width {
+                if let color = rep.colorAt(x: x, y: y), isMarkerRed(color) {
+                    red += 1
+                }
+                x += step
+            }
+            if red > best {
+                best = red
+                topY = y
+            }
+        }
+        XCTAssertGreaterThan(best, 2)
+        let towardContent = topY < height / 2 ? 1 : -1
+        func sample(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
+            let px = min(max(Int((x * scale).rounded()), 0), width - 1)
+            let py = topY + towardContent * Int((y * scale).rounded())
+            XCTAssertGreaterThanOrEqual(py, 0)
+            XCTAssertLessThan(py, height)
+            return try XCTUnwrap(rep.colorAt(x: px, y: py))
+        }
+        let gutter = try sample(4, 18)
+        let inside = try sample(40, 18)
+        XCTAssertLessThanOrEqual(channelDelta(gutter, inside), 1)
+    }
+
+    private func isMarkerRed(_ color: NSColor) -> Bool {
+        guard let parts = components(color) else { return false }
+        return parts[0] > 0.7 && parts[1] < 0.35 && parts[2] < 0.35
+    }
+
+    private func bitmap(of view: NSView) -> NSBitmapImageRep? {
+        let bounds = view.bounds
+        guard bounds.width > 1, bounds.height > 1,
+              let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        view.cacheDisplay(in: bounds, to: rep)
+        return rep
+    }
+
+    private func pump(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func sectionHeader(in view: NSView) -> NSButton? {
+        if let button = view as? NSButton {
+            let identifier = button.identifier?.rawValue ?? ""
+            let accessID = button.accessibilityIdentifier()
+            let label = button.accessibilityLabel()
+            if identifier == "section-header-connectivity-0"
+                || accessID == "section-header-connectivity-0"
+                || label == "Connectivity" {
+                return button
+            }
+        }
+        for subview in view.subviews {
+            if let found = sectionHeader(in: subview) { return found }
+        }
+        return nil
+    }
+
+    private func listedLabels(in view: NSView) -> [String] {
+        var labels: [String] = []
+        let label = view.accessibilityLabel()
+        if !label.isEmpty {
+            labels.append("\(type(of: view)) \(label)")
+        }
+        for subview in view.subviews {
+            labels.append(contentsOf: listedLabels(in: subview))
+        }
+        return labels
+    }
+
+    private func plateSource(_ grid: String) throws -> String {
+        guard let start = grid.range(of: "struct HoverPlate"),
+              let end = grid.range(of: "struct PanelHoverTrack") else {
+            struct MissingPlate: Error {}
+            throw MissingPlate()
+        }
+        return String(grid[start.lowerBound..<end.lowerBound])
+    }
+
+    private func containsVisualEffect(_ view: NSView) -> Bool {
+        if view is NSVisualEffectView { return true }
+        return view.subviews.contains(where: containsVisualEffect)
+    }
+
+    private func assertNoPlateShadow(_ view: NSView) {
+        var sawLayer = false
+        assertNoShadow(view, sawLayer: &sawLayer)
+    }
+
+    private func containsPanelIdentity(_ view: NSView) -> Bool {
+        if view.identifier?.rawValue == PanelChrome.identifier { return true }
+        return view.subviews.contains(where: containsPanelIdentity)
+    }
+
     private func borderlessPanel() -> NSPanel {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 340, height: 584),
@@ -678,5 +937,30 @@ private struct HoverResetHarness: View {
                     onOccluded: { panel.notePanelOccluded() }
                 )
             }
+    }
+}
+
+private struct CardCycleHost: View {
+    @ObservedObject var controller: SystemController
+    @ObservedObject var panel: TogglePanelModel
+    @AccessibilityFocusState private var focus: PanelTarget?
+
+    var body: some View {
+        let runs = panel.state.sectionRuns(in: panel.state.displayed(using: controller.toggleAvailability))
+        GridPanel(
+            controller: controller,
+            panel: panel,
+            runs: runs,
+            isInteractive: true,
+            blocked: false,
+            a11yFocus: $focus
+        )
+        .padding(12)
+        .frame(width: 340, height: 980, alignment: .top)
+        .background(Color.black)
+        .overlay(alignment: .top) {
+            Color.red.frame(height: 3).allowsHitTesting(false)
+        }
+        .environment(\.colorScheme, .dark)
     }
 }

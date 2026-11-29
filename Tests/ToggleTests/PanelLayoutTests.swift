@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import SwiftUI
 import XCTest
 @testable import Toggle
 
@@ -119,12 +121,66 @@ final class PanelLayoutTests: XCTestCase {
         )
     }
 
-    func testGridLabelsStayOnOneConsistentRow() {
-        XCTAssertEqual(GridTileLabel.lineLimit, 1)
-        XCTAssertGreaterThan(GridTileLabel.minimumScaleFactor, 0.4)
-        XCTAssertLessThan(GridTileLabel.minimumScaleFactor, 1)
-        XCTAssertGreaterThanOrEqual(GridTileLabel.rowHeight, 12)
-        XCTAssertLessThan(GridTileLabel.rowHeight, 22)
+    func testGridLabelsWrapInsideTheCell() {
+        XCTAssertEqual(GridTileLabel.lineLimit, 2)
+        XCTAssertGreaterThanOrEqual(GridTileLabel.minimumGap, 6)
+        XCTAssertGreaterThanOrEqual(
+            GridTileLabel.columnSpacing + GridTileLabel.horizontalPadding * 2,
+            GridTileLabel.minimumGap
+        )
+        XCTAssertEqual(GridTileLabel.columns, 4)
+        XCTAssertGreaterThanOrEqual(GridTileLabel.rowHeight, 24)
+        XCTAssertLessThan(GridTileLabel.rowHeight, 40)
+    }
+
+    @MainActor
+    func testGridLabelsKeepAGapAtDefaultWidth() throws {
+        _ = NSApplication.shared
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        if panel.state.collapsed.contains(.finderAndDock) {
+            panel.toggleCollapsed(.finderAndDock)
+        }
+        XCTAssertTrue(panel.state.collapsed.isEmpty)
+        let runs = panel.state.sectionRuns(in: ToggleID.defaultOrder)
+        XCTAssertEqual(runs.flatMap(\.ids), ToggleID.defaultOrder)
+        let store = PanelFrameStore()
+        let root = GridLabelHost(
+            controller: SystemController(),
+            panel: panel,
+            runs: runs,
+            store: store
+        )
+        let renderer = ImageRenderer(content: root)
+        renderer.scale = 1
+        renderer.isOpaque = false
+        renderer.proposedSize = ProposedViewSize(width: 340, height: 1600)
+        XCTAssertNotNil(renderer.nsImage)
+        let frames = store.localFrames().filter { $0.key.hasPrefix("label-") }
+        XCTAssertEqual(Set(frames.keys), Set(ToggleID.defaultOrder.map(PanelFrameID.label)))
+        var rows: [[CGRect]] = []
+        for frame in frames.values {
+            if let index = rows.firstIndex(where: { row in
+                row.contains { $0.maxY > frame.minY + 1 && frame.maxY > $0.minY + 1 }
+            }) {
+                rows[index].append(frame)
+            } else {
+                rows.append([frame])
+            }
+        }
+        XCTAssertGreaterThanOrEqual(rows.count, 4)
+        for row in rows {
+            let ordered = row.sorted { $0.minX < $1.minX }
+            XCTAssertLessThanOrEqual(ordered.count, GridTileLabel.columns)
+            for pair in zip(ordered, ordered.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(pair.1.minX - pair.0.maxX, GridTileLabel.minimumGap)
+                XCTAssertFalse(pair.0.intersects(pair.1))
+            }
+        }
+        let disturb = try XCTUnwrap(frames[PanelFrameID.label(.doNotDisturb)])
+        let stage = try XCTUnwrap(frames[PanelFrameID.label(.stageManager)])
+        XCTAssertGreaterThan(disturb.maxY, stage.minY + 1)
+        XCTAssertGreaterThan(stage.maxY, disturb.minY + 1)
+        XCTAssertGreaterThanOrEqual(stage.minX - disturb.maxX, GridTileLabel.minimumGap)
     }
 
     func testDarkModeGlyphIsAMoonInBothStates() {
@@ -242,6 +298,13 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertTrue(source.contains(".keyboardShortcut(.downArrow, modifiers: [.option, .command])"))
     }
 
+    private func freshDefaults() throws -> UserDefaults {
+        let suite = "TogglePanelLayoutTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
     private func settingsSource() throws -> URL {
         var url = URL(fileURLWithPath: #filePath)
         while url.path != "/" {
@@ -266,5 +329,29 @@ final class PanelLayoutTests: XCTestCase {
         }
         struct MissingSource: Error {}
         throw MissingSource()
+    }
+}
+
+private struct GridLabelHost: View {
+    @ObservedObject var controller: SystemController
+    @ObservedObject var panel: TogglePanelModel
+    var runs: [ToggleRun]
+    var store: PanelFrameStore
+    @AccessibilityFocusState private var focus: PanelTarget?
+
+    var body: some View {
+        GridPanel(
+            controller: controller,
+            panel: panel,
+            runs: runs,
+            isInteractive: false,
+            blocked: false,
+            a11yFocus: $focus,
+            frameStore: store
+        )
+        .padding(12)
+        .frame(width: 340, alignment: .top)
+        .coordinateSpace(name: PanelFrameSpace.name)
+        .reportPanelRoot(to: store)
     }
 }

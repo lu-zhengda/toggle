@@ -145,6 +145,7 @@ enum RowSwitch {
 
 enum PanelChrome {
     static let refreshCaption: String? = nil
+    static let identifier = "toggle-panel"
 }
 
 enum ActionGate {
@@ -167,9 +168,12 @@ enum PanelPreviewLayout {
 }
 
 enum GridTileLabel {
-    static let lineLimit = 1
-    static let minimumScaleFactor = 0.55
-    static let rowHeight: CGFloat = 16
+    static let lineLimit = 2
+    static let minimumGap: CGFloat = 6
+    static let columnSpacing: CGFloat = 2
+    static let horizontalPadding: CGFloat = 3
+    static let rowHeight: CGFloat = 28
+    static let columns = 4
 }
 
 enum ChevronMark {

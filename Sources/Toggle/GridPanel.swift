@@ -31,7 +31,10 @@ struct GridPanel: View {
             sectionHeader(run, collapsed: collapsed, occurrence: occurrence)
             if !collapsed {
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4),
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: GridTileLabel.columnSpacing),
+                        count: GridTileLabel.columns
+                    ),
                     spacing: 4
                 ) {
                     ForEach(run.ids) { id in
@@ -43,7 +46,7 @@ struct GridPanel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { PanelCardBackground(cornerRadius: 20) }
+        .hoverEffectDisabled()
         .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 
@@ -63,7 +66,11 @@ struct GridPanel: View {
     ) -> some View {
         Button {
             guard isInteractive else { return }
-            panel.toggleCollapsed(run.section)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                panel.toggleCollapsed(run.section)
+            }
         } label: {
             HStack(spacing: 8) {
                 Text(run.section.title.uppercased())
@@ -90,7 +97,9 @@ struct GridPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(FlatHeaderStyle())
+        .hoverEffectDisabled()
         .modifier(PanelHoverTrack(target: target, panel: panel))
+        .accessibilityIdentifier("section-header-\(run.section.rawValue)-\(occurrence)")
         .accessibilityLabel(run.section.title)
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         .accessibilityHint("Shows or hides the section")
@@ -145,15 +154,17 @@ struct GridPanel: View {
                     .font(.caption2.weight(lit ? .semibold : .regular))
                     .multilineTextAlignment(.center)
                     .lineLimit(GridTileLabel.lineLimit)
-                    .minimumScaleFactor(GridTileLabel.minimumScaleFactor)
-                    .allowsTightening(true)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, minHeight: GridTileLabel.rowHeight, alignment: .center)
+                    .reportPanelFrame(PanelFrameID.label(id), to: frameStore)
+                    .padding(.horizontal, GridTileLabel.horizontalPadding)
                     .foregroundStyle(.primary)
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == target))
+        .buttonStyle(TileHighlightStyle(hovered: panel.hovered == target))
+        .hoverEffectDisabled()
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .disabled(isInteractive && (blocked || !enabled))
         .opacity(enabled ? 1 : 0.4)
@@ -167,27 +178,33 @@ struct GridPanel: View {
     }
 }
 
-struct GlassHighlightStyle: ButtonStyle {
+struct TileHighlightStyle: ButtonStyle {
     var hovered: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
                 if configuration.isPressed || hovered {
-                    highlight(pressed: configuration.isPressed)
+                    HoverPlate(pressed: configuration.isPressed)
                 }
             }
+            .hoverEffectDisabled()
             .focusEffectDisabled()
     }
+}
 
-    @ViewBuilder
-    private func highlight(pressed: Bool) -> some View {
-        if pressed {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.14))
-        } else {
-            HoverGlassTint()
-        }
+enum HoverPlateMetrics {
+    static let opacity = 0.08
+    static let pressedOpacity = 0.12
+    static let cornerRadius: CGFloat = 12
+}
+
+struct HoverPlate: View {
+    var pressed: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: HoverPlateMetrics.cornerRadius, style: .continuous)
+            .fill(Color.primary.opacity(pressed ? HoverPlateMetrics.pressedOpacity : HoverPlateMetrics.opacity))
     }
 }
 
@@ -211,26 +228,7 @@ private struct FlatHeaderStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .environment(\.panelHeaderPressed, configuration.isPressed)
+            .hoverEffectDisabled()
             .focusEffectDisabled()
-    }
-}
-
-private struct HoverGlassTint: View {
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        glass(in: shape)
-    }
-
-    @ViewBuilder
-    private func glass(in shape: RoundedRectangle) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            shape.fill(Color.clear).glassEffect(.clear.interactive(), in: shape)
-        } else {
-            shape.fill(Color.white.opacity(0.05))
-        }
-        #else
-        shape.fill(Color.white.opacity(0.05))
-        #endif
     }
 }

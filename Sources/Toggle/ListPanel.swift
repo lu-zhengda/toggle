@@ -38,7 +38,7 @@ struct ListPanel: View {
                 row(id)
             }
         }
-        .background { PanelCardBackground(cornerRadius: 18) }
+        .hoverEffectDisabled()
         .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 
@@ -76,7 +76,8 @@ struct ListPanel: View {
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(GlassHighlightStyle(hovered: panel.hovered == .tile(id)))
+                .buttonStyle(TileHighlightStyle(hovered: panel.hovered == .tile(id)))
+                .hoverEffectDisabled()
                 .modifier(PanelHoverTrack(target: .tile(id), panel: panel))
                 .disabled(isInteractive && !enabled)
                 .accessibilityLabel(id.title)

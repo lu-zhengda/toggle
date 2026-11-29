@@ -247,7 +247,7 @@ struct SettingsView: View {
     private var previewPane: some View {
         Group {
             if showPreview {
-                PanelPreview(controller: controller, panel: panel)
+                SettingsPanelPreview(controller: controller, panel: panel)
             } else {
                 Color.clear
             }
@@ -503,7 +503,7 @@ struct SettingsView: View {
     }
 }
 
-private struct PanelPreview: View {
+struct SettingsPanelPreview: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
     @State private var natural = CGSize(width: 340, height: 640)
