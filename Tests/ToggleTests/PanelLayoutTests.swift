@@ -137,7 +137,7 @@ final class PanelLayoutTests: XCTestCase {
     func testGridLabelLineBreaksOnlyAtSpaces() throws {
         let frames = try laidOutGridLabelFrames()
         let sample = try XCTUnwrap(frames[PanelFrameID.label(.dockAutohide)])
-        let width = GridTileLabel.textWidth(in: sample.width)
+        let width = sample.width - GridTileLabel.horizontalPadding * 2
         XCTAssertGreaterThan(width, 40)
         let fonts = [GridTileLabel.gridFont(emphasized: false), GridTileLabel.gridFont(emphasized: true)]
         for font in fonts {
@@ -154,8 +154,16 @@ final class PanelLayoutTests: XCTestCase {
                 )
             }
         }
-        let dock = GridTileLabel.display(ToggleID.dockAutohide.gridTitle)
+        let plainDock = ToggleID.dockAutohide.gridTitle
+        let dock = GridTileLabel.display(plainDock)
         for font in fonts {
+            let buggy = GridTileLabel.laidOutLines(
+                plainDock,
+                font: font,
+                width: width,
+                lineLimit: GridTileLabel.lineLimit
+            )
+            XCTAssertEqual(buggy, ["Dock Auto-", "hide"], ToggleID.dockAutohide.rawValue)
             let lines = GridTileLabel.laidOutLines(
                 dock,
                 font: font,
@@ -370,7 +378,7 @@ final class PanelLayoutTests: XCTestCase {
         window.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         host.layoutSubtreeIfNeeded()
-        return store.localFrames().filter { $0.key.hasPrefix("label-") }
+        return store.localFrames()
     }
 
     private func freshDefaults() throws -> UserDefaults {
