@@ -73,14 +73,4 @@ enum AudioOutput {
             UInt32(MemoryLayout<AudioDeviceID>.size), &device)
         return outputStatus == noErr
     }
-
-    /// Switch to the next output device in the list (wraps around).
-    @discardableResult
-    static func cycle() -> Bool {
-        let devices = outputDevices()
-        guard devices.count > 1 else { return false }
-        let current = currentDeviceID()
-        let idx = devices.firstIndex { $0.id == current } ?? -1
-        return setDevice(devices[(idx + 1) % devices.count].id)
-    }
 }

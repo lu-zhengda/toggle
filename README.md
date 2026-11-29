@@ -1,7 +1,7 @@
 # Toggle
 
 A tiny native macOS menu bar app for one-tap system switches. It lives in your
-menu bar, opens a compact grid of icon buttons, verifies changes against the real
+menu bar, opens a compact grid or list of switches, verifies changes against the real
 system state, and reports failures instead of leaving a misleading switch behind.
 
 <p align="center">⚙️ Dark Mode · Night Shift · True Tone · Mute · Keep Awake · Wi-Fi · Bluetooth · AirPods · Do Not Disturb · Hidden Files · and more</p>
@@ -12,17 +12,16 @@ system state, and reports failures instead of leaving a misleading switch behind
 
 - **Dark Mode** — switch appearance
 - **Night Shift** / **True Tone** — display warmth (hidden or disabled when unavailable)
-- **Mute** — output mute
+- **Mute** — output mute; the list menu chooses the output device
 - **Keep Awake** — prevent system sleep, display sleep, or both
-  (`caffeinate -i`, `-d`, or `-i -d`); right-click for a
-  15m/30m/1h/2h/indefinite timer
+  (`caffeinate -i`, `-d`, or `-i -d`). The switch uses the default duration.
+  The list menu offers 15m, 30m, 1h, 2h, 5h, or indefinite
 - **Low Power Mode** — toggle macOS Low Power Mode. macOS requires administrator
-  approval, which Toggle reuses for the system's brief authorization window;
-  right-click the tile to open Battery Settings without a password prompt.
+  approval, which Toggle reuses for the system's brief authorization window
 - **Wi-Fi** — power the actual Wi-Fi interface via CoreWLAN (no `en0` guessing)
 - **Bluetooth** — power the controller on/off (warns before disconnecting your keyboard/mouse)
 - **AirPods** — quick connect/disconnect of the connected or preferred pair;
-  right-click to choose among multiple paired devices
+  the list menu chooses among paired devices
 - **Do Not Disturb** — verified Focus action (best-effort Control Center scripting;
   requires Accessibility and never pretends to know the current state)
 - **Hide Desktop Icons** / **Show Hidden Files** / **Show File Extensions**
@@ -48,7 +47,7 @@ brew install --cask lu-zhengda/tap/toggle
 Or build from source (see below), then move `build/Toggle.app` to `/Applications`.
 
 Open Toggle’s native Settings window (gear or ⌘,) for Launch at Login, update checks,
-Keep Awake defaults, permission shortcuts, and safety options.
+Keep Awake durations, toggle order, and permission shortcuts.
 
 ## Permissions
 
