@@ -133,8 +133,11 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertLessThan(GridTileLabel.rowHeight, 40)
     }
 
-    func testGridLabelLineBreaksOnlyAtSpaces() {
-        let width = GridTileLabel.textWidth()
+    @MainActor
+    func testGridLabelLineBreaksOnlyAtSpaces() throws {
+        let frames = try laidOutGridLabelFrames()
+        let sample = try XCTUnwrap(frames[PanelFrameID.label(.dockAutohide)])
+        let width = GridTileLabel.textWidth(in: sample.width)
         XCTAssertGreaterThan(width, 40)
         let fonts = [GridTileLabel.gridFont(emphasized: false), GridTileLabel.gridFont(emphasized: true)]
         for font in fonts {
@@ -335,6 +338,39 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertTrue(source.contains("Button(\"Restore Default\")"))
         XCTAssertTrue(source.contains(".keyboardShortcut(.upArrow, modifiers: [.option, .command])"))
         XCTAssertTrue(source.contains(".keyboardShortcut(.downArrow, modifiers: [.option, .command])"))
+    }
+
+    @MainActor
+    private func laidOutGridLabelFrames() throws -> [String: CGRect] {
+        _ = NSApplication.shared
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        if panel.state.collapsed.contains(.finderAndDock) {
+            panel.toggleCollapsed(.finderAndDock)
+        }
+        let runs = panel.state.sectionRuns(in: ToggleID.defaultOrder)
+        let store = PanelFrameStore()
+        let host = NSHostingView(
+            rootView: GridLabelHost(
+                controller: SystemController(),
+                panel: panel,
+                runs: runs,
+                store: store
+            )
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 340, height: 1600)
+        let window = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 1600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        return store.localFrames().filter { $0.key.hasPrefix("label-") }
     }
 
     private func freshDefaults() throws -> UserDefaults {

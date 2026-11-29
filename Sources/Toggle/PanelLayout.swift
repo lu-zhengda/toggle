@@ -188,7 +188,11 @@ enum GridTileLabel {
     static func textWidth(panelWidth: CGFloat = defaultPanelWidth) -> CGFloat {
         let gridWidth = panelWidth - panelContentPadding * 2 - cardHorizontalPadding * 2
         let cellWidth = (gridWidth - columnSpacing * CGFloat(columns - 1)) / CGFloat(columns)
-        return cellWidth - horizontalPadding * 2
+        return cellWidth
+    }
+
+    static func textWidth(in cellWidth: CGFloat) -> CGFloat {
+        cellWidth
     }
 
     static func gridFont(emphasized: Bool) -> NSFont {
