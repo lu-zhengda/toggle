@@ -871,8 +871,7 @@ private struct PanelBitmapHost: View {
                     isInteractive: false,
                     blocked: false,
                     a11yFocus: $focus,
-                    frameStore: store,
-                    rasterColor: scheme == .dark ? Color.black : Color.white
+                    frameStore: store
                 )
             } else {
                 ListPanel(
@@ -886,8 +885,7 @@ private struct PanelBitmapHost: View {
                     a11yFocus: $focus,
                     onToggleExpand: { _ in },
                     onPick: { _, _ in },
-                    frameStore: store,
-                    rasterColor: scheme == .dark ? Color.black : Color.white
+                    frameStore: store
                 )
             }
         }

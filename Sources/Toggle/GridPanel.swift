@@ -9,7 +9,6 @@ struct GridPanel: View {
     var blocked: Bool
     var a11yFocus: AccessibilityFocusState<PanelTarget?>.Binding
     var frameStore: PanelFrameStore? = nil
-    var rasterColor: Color? = nil
 
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -28,40 +27,26 @@ struct GridPanel: View {
 
     private func sectionCard(_ run: ToggleRun, index: Int, occurrence: Int) -> some View {
         let collapsed = panel.state.collapsed.contains(run.section)
-        return plated(
-            VStack(alignment: .leading, spacing: 8) {
-                sectionHeader(run, collapsed: collapsed, occurrence: occurrence)
-                if !collapsed {
-                    LazyVGrid(
-                        columns: Array(
-                            repeating: GridItem(.flexible(), spacing: GridTileLabel.columnSpacing),
-                            count: GridTileLabel.columns
-                        ),
-                        spacing: 4
-                    ) {
-                        ForEach(run.ids) { id in
-                            tile(id)
-                        }
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(run, collapsed: collapsed, occurrence: occurrence)
+            if !collapsed {
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: GridTileLabel.columnSpacing),
+                        count: GridTileLabel.columns
+                    ),
+                    spacing: 4
+                ) {
+                    ForEach(run.ids) { id in
+                        tile(id)
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        )
-        .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
-    }
-
-    @ViewBuilder
-    private func plated<V: View>(_ content: V) -> some View {
-        if let rasterColor {
-            content.background {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(rasterColor)
-            }
-        } else {
-            content
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 
     private func sectionHeader(_ run: ToggleRun, collapsed: Bool, occurrence: Int) -> some View {
