@@ -317,8 +317,8 @@ final class PanelChromeTests: XCTestCase {
             canvas: CGSize(width: width, height: height)
         )
         let renderer = ImageRenderer(content: root)
-        renderer.scale = 1
-        renderer.isOpaque = false
+        renderer.scale = 2
+        renderer.isOpaque = true
         renderer.proposedSize = ProposedViewSize(width: width, height: height)
         let image = try XCTUnwrap(renderer.nsImage)
         let measured = alignedFrames(store.localFrames(), mode: mode)
@@ -459,9 +459,28 @@ final class PanelChromeTests: XCTestCase {
         let suffix = String(header.key.dropFirst("header-".count))
         let measured = frames["header-title-" + suffix]
         XCTFail(
-            "could not orient upright \(upright) flipped \(flipped) title \(title) measured \(String(describing: measured)) card \(cardContrast(rep: rep, scale: scale, card: card))"
+            "could not orient upright \(upright) flipped \(flipped) title \(title) measured \(String(describing: measured)) card \(cardContrast(rep: rep, scale: scale, card: card)) spread \(imageSpread(rep)) px \(rep.pixelsWide)x\(rep.pixelsHigh) keys \(frames.keys.sorted().prefix(8).joined(separator: ","))"
         )
         return false
+    }
+
+    private func imageSpread(_ rep: NSBitmapImageRep) -> CGFloat {
+        guard let first = rep.colorAt(x: min(8, rep.pixelsWide - 1), y: min(8, rep.pixelsHigh - 1)) else { return -1 }
+        var best: CGFloat = 0
+        let stepX = max(rep.pixelsWide / 48, 1)
+        let stepY = max(rep.pixelsHigh / 48, 1)
+        var y = 0
+        while y < rep.pixelsHigh {
+            var x = 0
+            while x < rep.pixelsWide {
+                if let sample = rep.colorAt(x: x, y: y) {
+                    best = max(best, channelDelta(first, sample))
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return best
     }
 
     private func cardContrast(rep: NSBitmapImageRep, scale: CGFloat, card: CGRect) -> CGFloat {
@@ -828,6 +847,7 @@ private struct PanelBitmapHost: View {
                 )
             }
         }
+        .drawingGroup(opaque: true)
         .padding(12)
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .background(scheme == .dark ? Color.black : Color.white)
