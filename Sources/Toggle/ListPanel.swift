@@ -38,6 +38,7 @@ struct ListPanel: View {
                 row(id)
             }
         }
+        .modifier(SectionRasterPlate())
         .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 

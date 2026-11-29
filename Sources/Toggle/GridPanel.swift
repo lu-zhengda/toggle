@@ -46,6 +46,7 @@ struct GridPanel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(SectionRasterPlate())
         .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 

@@ -805,6 +805,7 @@ private struct PanelBitmapHost: View {
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .background(scheme == .dark ? Color.black : Color.white)
         .coordinateSpace(name: PanelFrameSpace.name)
+        .environment(\.sectionRasterColor, scheme == .dark ? Color.black : Color.white)
         .reportPanelRoot(to: store)
         .environment(\.colorScheme, scheme)
         .transaction { $0.disablesAnimations = true }
