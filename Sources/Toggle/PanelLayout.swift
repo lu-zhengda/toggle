@@ -222,23 +222,12 @@ enum GridTileLabel {
         labelFrame.width - horizontalPadding * 2
     }
 
-    static func widthShowingLines(
-        _ expected: [String],
-        in text: String,
-        font: NSFont,
-        lineLimit: Int,
-        noWiderThan upper: CGFloat
-    ) -> CGFloat? {
-        guard upper > 1 else { return nil }
-        var probe = upper
-        while probe >= 10 {
-            let lines = laidOutLines(text, font: font, width: probe, lineLimit: lineLimit)
-            if lines == expected {
-                return probe
-            }
-            probe -= 0.5
+    static func minStackedLineWidth(_ lines: [String], font: NSFont) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let widths = lines.map { line in
+            (line as NSString).size(withAttributes: attributes).width
         }
-        return nil
+        return ceil((widths.max() ?? 0) + 1)
     }
 
     private struct LineFragment {
@@ -254,7 +243,7 @@ enum GridTileLabel {
     ) -> [LineFragment] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.lineBreakMode = .byWordWrapping
         paragraph.hyphenationFactor = 0
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
@@ -268,7 +257,7 @@ enum GridTileLabel {
         let container = NSTextContainer(size: CGSize(width: width, height: height))
         container.lineFragmentPadding = 0
         container.maximumNumberOfLines = lineLimit
-        container.lineBreakMode = .byTruncatingTail
+        container.lineBreakMode = .byWordWrapping
         layout.addTextContainer(container)
         layout.ensureLayout(for: container)
         let glyphRange = layout.glyphRange(for: container)

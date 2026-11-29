@@ -155,15 +155,9 @@ final class PanelLayoutTests: XCTestCase {
                     id.rawValue
                 )
             }
-            let width = try XCTUnwrap(
-                GridTileLabel.widthShowingLines(
-                    ["Dock", "Auto\u{2011}hide"],
-                    in: dock,
-                    font: font,
-                    lineLimit: GridTileLabel.lineLimit,
-                    noWiderThan: upper
-                ),
-                ToggleID.dockAutohide.rawValue
+            let width = GridTileLabel.minStackedLineWidth(
+                ["Dock", "Auto\u{2011}hide"],
+                font: font
             )
             XCTAssertEqual(
                 GridTileLabel.laidOutLines(
