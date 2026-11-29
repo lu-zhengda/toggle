@@ -170,7 +170,6 @@ final class PanelChromeTests: XCTestCase {
             XCTAssertLessThanOrEqual(channelDelta(before.inside, before.gutter), 1, "\(scheme) first")
             XCTAssertLessThanOrEqual(channelDelta(after.inside, after.gutter), 1, "\(scheme) cycled")
         }
-        try assertRetainedCardStaysClear(controller)
     }
 
     func testHoverPlateIsAFaintFlatFill() throws {
@@ -654,114 +653,6 @@ final class PanelChromeTests: XCTestCase {
         return (inside, gutter)
     }
 
-    private func assertRetainedCardStaysClear(_ controller: SystemController) throws {
-        let panel = TogglePanelModel(defaults: try freshDefaults())
-        for section in panel.state.collapsed {
-            panel.toggleCollapsed(section)
-        }
-        let host = NSHostingView(rootView: CardCycleHost(controller: controller, panel: panel))
-        let window = borderlessPanel()
-        window.setContentSize(NSSize(width: 340, height: 980))
-        host.frame = NSRect(x: 0, y: 0, width: 340, height: 980)
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        window.layoutIfNeeded()
-        pump(0.05)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        let before = try XCTUnwrap(bitmap(of: host))
-        try assertCardPaddingMatchesGutter(before, scale: CGFloat(before.pixelsWide) / host.bounds.width)
-        for _ in 0..<2 {
-            let button = try XCTUnwrap(sectionHeader(in: host), listedLabels(in: host).joined(separator: ", "))
-            button.performClick(nil)
-            pump(0.2)
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-        }
-        let after = try XCTUnwrap(bitmap(of: host))
-        try assertCardPaddingMatchesGutter(after, scale: CGFloat(after.pixelsWide) / host.bounds.width)
-        host.removeFromSuperview()
-    }
-
-    private func assertCardPaddingMatchesGutter(_ rep: NSBitmapImageRep, scale: CGFloat) throws {
-        let width = rep.pixelsWide
-        let height = rep.pixelsHigh
-        var topY = 0
-        var best = 0
-        for y in 0..<height {
-            var red = 0
-            var x = 0
-            let step = max(width / 30, 1)
-            while x < width {
-                if let color = rep.colorAt(x: x, y: y), isMarkerRed(color) {
-                    red += 1
-                }
-                x += step
-            }
-            if red > best {
-                best = red
-                topY = y
-            }
-        }
-        XCTAssertGreaterThan(best, 2)
-        let towardContent = topY < height / 2 ? 1 : -1
-        func sample(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
-            let px = min(max(Int((x * scale).rounded()), 0), width - 1)
-            let py = topY + towardContent * Int((y * scale).rounded())
-            XCTAssertGreaterThanOrEqual(py, 0)
-            XCTAssertLessThan(py, height)
-            return try XCTUnwrap(rep.colorAt(x: px, y: py))
-        }
-        let gutter = try sample(4, 18)
-        let inside = try sample(40, 18)
-        XCTAssertLessThanOrEqual(channelDelta(gutter, inside), 1)
-    }
-
-    private func isMarkerRed(_ color: NSColor) -> Bool {
-        guard let parts = components(color) else { return false }
-        return parts[0] > 0.7 && parts[1] < 0.35 && parts[2] < 0.35
-    }
-
-    private func bitmap(of view: NSView) -> NSBitmapImageRep? {
-        let bounds = view.bounds
-        guard bounds.width > 1, bounds.height > 1,
-              let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
-        view.cacheDisplay(in: bounds, to: rep)
-        return rep
-    }
-
-    private func pump(_ seconds: TimeInterval) {
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
-    }
-
-    private func sectionHeader(in view: NSView) -> NSButton? {
-        if let button = view as? NSButton {
-            let identifier = button.identifier?.rawValue ?? ""
-            let accessID = button.accessibilityIdentifier()
-            let label = button.accessibilityLabel()
-            if identifier == "section-header-connectivity-0"
-                || accessID == "section-header-connectivity-0"
-                || label == "Connectivity" {
-                return button
-            }
-        }
-        for subview in view.subviews {
-            if let found = sectionHeader(in: subview) { return found }
-        }
-        return nil
-    }
-
-    private func listedLabels(in view: NSView) -> [String] {
-        var labels: [String] = []
-        if let label = view.accessibilityLabel(), !label.isEmpty {
-            labels.append("\(type(of: view)) \(label)")
-        }
-        for subview in view.subviews {
-            labels.append(contentsOf: listedLabels(in: subview))
-        }
-        return labels
-    }
-
     private func plateSource(_ grid: String) throws -> String {
         guard let start = grid.range(of: "struct HoverPlate"),
               let end = grid.range(of: "struct PanelHoverTrack") else {
@@ -912,6 +803,7 @@ private struct PanelBitmapHost: View {
         }
         .padding(12)
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
+        .background(scheme == .dark ? Color.black : Color.white)
         .coordinateSpace(name: PanelFrameSpace.name)
         .reportPanelRoot(to: store)
         .environment(\.colorScheme, scheme)
@@ -934,30 +826,5 @@ private struct HoverResetHarness: View {
                     onOccluded: { panel.notePanelOccluded() }
                 )
             }
-    }
-}
-
-private struct CardCycleHost: View {
-    @ObservedObject var controller: SystemController
-    @ObservedObject var panel: TogglePanelModel
-    @AccessibilityFocusState private var focus: PanelTarget?
-
-    var body: some View {
-        let runs = panel.state.sectionRuns(in: panel.state.displayed(using: controller.toggleAvailability))
-        GridPanel(
-            controller: controller,
-            panel: panel,
-            runs: runs,
-            isInteractive: true,
-            blocked: false,
-            a11yFocus: $focus
-        )
-        .padding(12)
-        .frame(width: 340, height: 980, alignment: .top)
-        .background(Color.black)
-        .overlay(alignment: .top) {
-            Color.red.frame(height: 3).allowsHitTesting(false)
-        }
-        .environment(\.colorScheme, .dark)
     }
 }

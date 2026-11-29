@@ -150,11 +150,20 @@ final class PanelLayoutTests: XCTestCase {
             runs: runs,
             store: store
         )
-        let renderer = ImageRenderer(content: root)
-        renderer.scale = 1
-        renderer.isOpaque = false
-        renderer.proposedSize = ProposedViewSize(width: 340, height: 1600)
-        XCTAssertNotNil(renderer.nsImage)
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(x: 0, y: 0, width: 340, height: 1600)
+        let window = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 1600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
         let frames = store.localFrames().filter { $0.key.hasPrefix("label-") }
         XCTAssertEqual(Set(frames.keys), Set(ToggleID.defaultOrder.map(PanelFrameID.label)))
         var rows: [[CGRect]] = []
@@ -350,7 +359,7 @@ private struct GridLabelHost: View {
             frameStore: store
         )
         .padding(12)
-        .frame(width: 340, alignment: .top)
+        .frame(width: 340, height: 1600, alignment: .top)
         .coordinateSpace(name: PanelFrameSpace.name)
         .reportPanelRoot(to: store)
     }
