@@ -46,7 +46,6 @@ struct GridPanel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .hoverEffectDisabled()
         .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
 
@@ -97,7 +96,6 @@ struct GridPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(FlatHeaderStyle())
-        .hoverEffectDisabled()
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .accessibilityIdentifier("section-header-\(run.section.rawValue)-\(occurrence)")
         .accessibilityLabel(run.section.title)
@@ -164,7 +162,6 @@ struct GridPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(TileHighlightStyle(hovered: panel.hovered == target))
-        .hoverEffectDisabled()
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .disabled(isInteractive && (blocked || !enabled))
         .opacity(enabled ? 1 : 0.4)
@@ -188,7 +185,6 @@ struct TileHighlightStyle: ButtonStyle {
                     HoverPlate(pressed: configuration.isPressed)
                 }
             }
-            .hoverEffectDisabled()
             .focusEffectDisabled()
     }
 }
@@ -228,7 +224,6 @@ private struct FlatHeaderStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .environment(\.panelHeaderPressed, configuration.isPressed)
-            .hoverEffectDisabled()
             .focusEffectDisabled()
     }
 }

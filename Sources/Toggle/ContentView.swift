@@ -143,7 +143,6 @@ struct ContentView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(TileHighlightStyle(hovered: panel.hovered == .chrome(action)))
-        .hoverEffectDisabled()
         .modifier(PanelHoverTrack(target: .chrome(action), panel: panel))
         .help(action.accessibilityLabel)
         .accessibilityLabel(action.accessibilityLabel)
