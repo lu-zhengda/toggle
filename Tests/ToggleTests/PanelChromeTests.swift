@@ -316,19 +316,63 @@ final class PanelChromeTests: XCTestCase {
             scheme: scheme,
             canvas: CGSize(width: width, height: height)
         )
-        let renderer = ImageRenderer(content: root)
-        renderer.scale = 2
-        renderer.isOpaque = true
-        renderer.proposedSize = ProposedViewSize(width: width, height: height)
-        let image = try XCTUnwrap(renderer.nsImage)
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let window = borderlessPanel()
+        window.setContentSize(NSSize(width: width, height: height))
+        window.contentView = host
+        window.orderFrontRegardless()
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
         let measured = alignedFrames(store.localFrames(), mode: mode)
         XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
-        let tiff = try XCTUnwrap(image.tiffRepresentation)
-        let rep = try XCTUnwrap(NSBitmapImageRep(data: tiff))
-        let scale = CGFloat(rep.pixelsWide) / image.size.width
-        XCTAssertGreaterThan(scale, 0)
-        let flip = try resolvedFlip(rep: rep, scale: scale, frames: measured, mode: mode)
-        return PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: measured, mode: mode)
+        let captured = try XCTUnwrap(capture(host))
+        let flip = try resolvedFlip(rep: captured.rep, scale: captured.scale, frames: measured, mode: mode)
+        window.contentView = nil
+        return PanelSnapshot(rep: captured.rep, scale: captured.scale, flipY: flip, frames: measured, mode: mode)
+    }
+
+    private func capture(_ host: NSView) -> (rep: NSBitmapImageRep, scale: CGFloat)? {
+        let bounds = host.bounds
+        guard bounds.width > 1, bounds.height > 1 else { return nil }
+        let scale = max(host.window?.backingScaleFactor ?? 1, 1)
+        let pixelsWide = max(Int((bounds.width * scale).rounded()), 1)
+        let pixelsHigh = max(Int((bounds.height * scale).rounded()), 1)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelsWide,
+            pixelsHigh: pixelsHigh,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        rep.size = bounds.size
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        host.displayIgnoringOpacity(bounds, in: context)
+        NSGraphicsContext.restoreGraphicsState()
+        if imageSpread(rep) <= 1, let layer = host.layer {
+            context.cgContext.saveGState()
+            context.cgContext.scaleBy(x: scale, y: scale)
+            layer.render(in: context.cgContext)
+            context.cgContext.restoreGState()
+        }
+        if imageSpread(rep) <= 1 {
+            let pdf = NSPDFImageRep(data: host.dataWithPDF(inside: bounds))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            pdf?.draw(in: bounds)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return (rep, CGFloat(rep.pixelsWide) / bounds.width)
     }
 
     private func assertCellCornersMatchCard(_ shot: PanelSnapshot) throws {
@@ -847,7 +891,6 @@ private struct PanelBitmapHost: View {
                 )
             }
         }
-        .drawingGroup(opaque: true)
         .padding(12)
         .frame(width: canvas.width, height: canvas.height, alignment: .top)
         .background(scheme == .dark ? Color.black : Color.white)
