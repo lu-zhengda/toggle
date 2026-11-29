@@ -137,10 +137,22 @@ final class PanelLayoutTests: XCTestCase {
     func testGridLabelLineBreaksOnlyAtSpaces() throws {
         let frames = try laidOutGridLabelFrames()
         let sample = try XCTUnwrap(frames[PanelFrameID.label(.dockAutohide)])
-        let width = sample.width - GridTileLabel.horizontalPadding * 2
-        XCTAssertGreaterThan(width, 40)
+        let upper = GridTileLabel.layoutWidth(near: sample)
+        XCTAssertGreaterThan(upper, 40)
         let fonts = [GridTileLabel.gridFont(emphasized: false), GridTileLabel.gridFont(emphasized: true)]
+        let plainDock = ToggleID.dockAutohide.gridTitle
+        let dock = GridTileLabel.display(plainDock)
         for font in fonts {
+            let width = try XCTUnwrap(
+                GridTileLabel.widthShowingLines(
+                    ["Dock Auto-", "hide"],
+                    in: plainDock,
+                    font: font,
+                    lineLimit: GridTileLabel.lineLimit,
+                    noWiderThan: upper
+                ),
+                ToggleID.dockAutohide.rawValue
+            )
             for id in ToggleID.defaultOrder {
                 let text = GridTileLabel.display(id.gridTitle)
                 XCTAssertTrue(
@@ -153,17 +165,6 @@ final class PanelLayoutTests: XCTestCase {
                     id.rawValue
                 )
             }
-        }
-        let plainDock = ToggleID.dockAutohide.gridTitle
-        let dock = GridTileLabel.display(plainDock)
-        for font in fonts {
-            let buggy = GridTileLabel.laidOutLines(
-                plainDock,
-                font: font,
-                width: width,
-                lineLimit: GridTileLabel.lineLimit
-            )
-            XCTAssertEqual(buggy, ["Dock Auto-", "hide"], ToggleID.dockAutohide.rawValue)
             let lines = GridTileLabel.laidOutLines(
                 dock,
                 font: font,

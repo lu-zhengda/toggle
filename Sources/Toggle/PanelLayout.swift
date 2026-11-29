@@ -1,6 +1,5 @@
 import AppKit
 import CoreGraphics
-import CoreText
 import Foundation
 
 struct DropdownInteraction: Equatable {
@@ -208,55 +207,86 @@ enum GridTileLabel {
         width: CGFloat,
         lineLimit: Int
     ) -> [String] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .paragraphStyle: paragraph,
-        ]
-        let attributed = NSAttributedString(string: text, attributes: attributes)
-        let setter = CTFramesetterCreateWithAttributedString(attributed)
-        let lineHeight = font.ascender - font.descender + font.leading
-        let height = lineHeight * CGFloat(max(lineLimit, 1))
-        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil)
-        let frame = CTFramesetterCreateFrame(
-            setter,
-            CFRange(location: 0, length: attributed.length),
-            path,
-            nil
-        )
-        let ctLines = CTFrameGetLines(frame) as NSArray as? [CTLine] ?? []
-        return ctLines.compactMap { line in
-            let range = CTLineGetStringRange(line)
-            guard range.length > 0 else { return nil }
-            let piece = (text as NSString).substring(with: NSRange(location: range.location, length: range.length))
-            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
+        let lines = lineFragments(for: text, font: font, width: width, lineLimit: lineLimit)
+        return lines.map { fragment in
+            fragment.text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        .filter { !$0.isEmpty }
     }
 
     static func lineStarts(for text: String, font: NSFont, width: CGFloat, lineLimit: Int) -> [Int] {
+        lineFragments(for: text, font: font, width: width, lineLimit: lineLimit).map(\.start)
+    }
+
+    static func layoutWidth(near labelFrame: CGRect) -> CGFloat {
+        labelFrame.width - horizontalPadding * 2
+    }
+
+    static func widthShowingLines(
+        _ expected: [String],
+        in text: String,
+        font: NSFont,
+        lineLimit: Int,
+        noWiderThan upper: CGFloat
+    ) -> CGFloat? {
+        guard upper > 1 else { return nil }
+        var low: CGFloat = 1
+        var high = upper
+        var match: CGFloat?
+        while high - low > 0.25 {
+            let mid = (low + high) / 2
+            let lines = laidOutLines(text, font: font, width: mid, lineLimit: lineLimit)
+            if lines == expected {
+                match = mid
+                low = mid
+            } else if lines.count < expected.count {
+                high = mid
+            } else {
+                high = mid
+            }
+        }
+        return match
+    }
+
+    private struct LineFragment {
+        var start: Int
+        var text: String
+    }
+
+    private static func lineFragments(
+        for text: String,
+        font: NSFont,
+        width: CGFloat,
+        lineLimit: Int
+    ) -> [LineFragment] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.hyphenationFactor = 0
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .paragraphStyle: paragraph,
         ]
-        let attributed = NSAttributedString(string: text, attributes: attributes)
-        let setter = CTFramesetterCreateWithAttributedString(attributed)
+        let storage = NSTextStorage(string: text, attributes: attributes)
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
         let lineHeight = font.ascender - font.descender + font.leading
         let height = lineHeight * CGFloat(max(lineLimit, 1))
-        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil)
-        let frame = CTFramesetterCreateFrame(
-            setter,
-            CFRange(location: 0, length: attributed.length),
-            path,
-            nil
-        )
-        let ctLines = CTFrameGetLines(frame) as NSArray as? [CTLine] ?? []
-        return ctLines.map { CTLineGetStringRange($0).location }
+        let container = NSTextContainer(size: CGSize(width: width, height: height))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = lineLimit
+        container.lineBreakMode = .byTruncatingTail
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let glyphRange = layout.glyphRange(for: container)
+        var fragments: [LineFragment] = []
+        layout.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, glyphRange, _ in
+            let characterRange = layout.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            guard characterRange.length > 0 else { return }
+            let piece = (text as NSString).substring(with: characterRange)
+            fragments.append(LineFragment(start: characterRange.location, text: piece))
+        }
+        return fragments
     }
 
     static func wrapsOnlyAtSpaces(
