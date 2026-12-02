@@ -70,8 +70,8 @@ swift test                         # run parser/process tests
 ./script/build_and_run.sh --verify # rebuild, launch, verify
 ```
 
-When Zhengda Lu's Developer ID certificate is installed, `build-app.sh` signs the
-bundle with that identity, Hardened Runtime, and the Apple Events entitlement.
+When a Developer ID certificate is installed, `build-app.sh` signs the bundle with
+that identity, Hardened Runtime, and the Apple Events entitlement.
 CI or contributors without the certificate receive an ad-hoc signed build.
 Set `TOGGLE_CODESIGN_IDENTITY=-` to request ad-hoc signing explicitly.
 
