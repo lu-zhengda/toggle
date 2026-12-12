@@ -61,21 +61,19 @@ final class PanelLayoutTests: XCTestCase {
         )
     }
 
-    func testBusyPickIsKeptUntilTheControllerAcceptsIt() {
-        let first = DeferredPick(id: .mute, optionID: "42")
-        let second = DeferredPick(id: .airDrop, optionID: "Off")
-        XCTAssertEqual(PickQueue.enqueue(first, onto: [], acceptsActions: false), [first])
-        XCTAssertEqual(PickQueue.enqueue(second, onto: [first], acceptsActions: false), [first, second])
-        XCTAssertEqual(PickQueue.enqueue(first, onto: [], acceptsActions: true), [])
-        XCTAssertEqual(PickQueue.enqueue(second, onto: [first], acceptsActions: true), [first, second])
-        XCTAssertTrue(ActionGate.accepts(busyCount: 0))
-        XCTAssertFalse(ActionGate.accepts(busyCount: 1))
-        XCTAssertFalse(PanelInteractivity.controlsBlocked(busyCount: 0))
-        XCTAssertTrue(PanelInteractivity.controlsBlocked(busyCount: 1))
+    func testActionsBlockConflictingServicesOnly() {
+        XCTAssertTrue(ActionGate.accepts("bluetooth", while: []))
+        XCTAssertFalse(ActionGate.accepts("mute", while: ["audio"]))
+        XCTAssertFalse(ActionGate.accepts("bluetooth", while: ["airPods"]))
+        XCTAssertFalse(ActionGate.accepts("hiddenFiles", while: ["presentation"]))
+        XCTAssertFalse(ActionGate.accepts("eject", while: ["desktopIcons"]))
+        XCTAssertTrue(ActionGate.accepts("darkMode", while: ["bluetooth", "wifi"]))
+        XCTAssertTrue(ActionGate.accepts("keepAwake", while: ["audio", "lowPower"]))
+        XCTAssertFalse(ActionGate.accepts("darkMode", while: ["darkMode"]))
         XCTAssertNil(PanelChrome.refreshCaption)
     }
 
-    func testListSwitchDisablesWhileAnotherActionIsInFlight() throws {
+    func testListSwitchDisablesForConflictingActions() throws {
         XCTAssertFalse(RowSwitch.showsDisabled(isInteractive: true, blocked: false, available: true))
         XCTAssertTrue(RowSwitch.showsDisabled(isInteractive: true, blocked: true, available: true))
         XCTAssertTrue(RowSwitch.showsDisabled(isInteractive: true, blocked: false, available: false))
@@ -260,50 +258,19 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual(AutomationAccess.from(status: -1).title, "Needs approval")
     }
 
-    @MainActor
-    func testHeaderGearOpensSettingsAndPowerQuits() {
-        XCTAssertEqual(HeaderChrome.actions, [.settings, .quit])
-        XCTAssertEqual(HeaderCommand.allCases, [.openSettings, .terminate])
+    func testHeaderKeepsSettingsDirectAndPlacesQuitInMore() throws {
+        XCTAssertEqual(HeaderAction.allCases, [.favorites, .settings])
         XCTAssertEqual(HeaderAction.settings.symbol, "gearshape")
-        XCTAssertEqual(HeaderAction.quit.symbol, "power")
-        XCTAssertEqual(HeaderAction.settings.accessibilityLabel, "Settings")
-        XCTAssertEqual(HeaderAction.quit.accessibilityLabel, "Quit Toggle")
+        XCTAssertEqual(HeaderAction.favorites.symbol, "pin")
         XCTAssertEqual(HeaderAction.settings.shortcut, ",")
-        XCTAssertEqual(HeaderAction.quit.shortcut, "q")
-        XCTAssertEqual(HeaderAction.settings.command, .openSettings)
-        XCTAssertEqual(HeaderAction.quit.command, .terminate)
-
-        var opened = false
-        var terminated = false
-        HeaderDispatch.perform(.settings, openSettings: { opened = true }, terminate: { terminated = true })
-        XCTAssertTrue(opened)
-        XCTAssertFalse(terminated)
-        opened = false
-        HeaderDispatch.perform(.quit, openSettings: { opened = true }, terminate: { terminated = true })
-        XCTAssertFalse(opened)
-        XCTAssertTrue(terminated)
-    }
-
-    func testHeaderSourceHasDirectButtonsAndNoMenu() throws {
+        XCTAssertEqual(HeaderAction.favorites.shortcut, "e")
         let source = try sourceText("Sources/Toggle/ContentView.swift")
-        XCTAssertFalse(source.contains("Menu {"))
-        XCTAssertFalse(source.contains("gearshape.fill"))
-        XCTAssertFalse(source.contains("Settings…"))
-        XCTAssertTrue(source.contains("HeaderDispatch.perform"))
-        guard let headerStart = source.range(of: "private var header"),
-              let headerEnd = source.range(of: "private func headerButton") else {
-            XCTFail("missing header")
-            return
-        }
-        let header = source[headerStart.lowerBound..<headerEnd.lowerBound]
-        guard let viewSwitch = header.range(of: "viewSwitch"),
-              let spacer = header.range(of: "Spacer"),
-              let actions = header.range(of: "HeaderChrome.actions") else {
-            XCTFail("header is missing the view switch or the direct actions")
-            return
-        }
-        XCTAssertLessThan(viewSwitch.lowerBound, spacer.lowerBound)
-        XCTAssertLessThan(spacer.lowerBound, actions.lowerBound)
+        XCTAssertTrue(source.contains("MoreMenu("))
+        XCTAssertFalse(source.contains("terminate(nil)"))
+        let more = try sourceText("Sources/Toggle/HeaderChrome.swift")
+        XCTAssertTrue(more.contains("Quit Toggle"))
+        XCTAssertTrue(more.contains(".keyboardShortcut(\"q\")"))
+        XCTAssertTrue(more.contains("panel.state.moreActions"))
     }
 
     func testChevronIsSmallBesideTheSwitchAndShared() throws {
@@ -351,7 +318,7 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertTrue(source.contains("Text(\"Keep Awake\")"))
         XCTAssertTrue(source.contains("Button(\"Move Up\")"))
         XCTAssertTrue(source.contains("Button(\"Move Down\")"))
-        XCTAssertTrue(source.contains("Button(\"Restore Default\")"))
+        XCTAssertTrue(source.contains("Button(\"Restore Default Layout\")"))
         XCTAssertTrue(source.contains(".keyboardShortcut(.upArrow, modifiers: [.option, .command])"))
         XCTAssertTrue(source.contains(".keyboardShortcut(.downArrow, modifiers: [.option, .command])"))
     }
@@ -436,7 +403,6 @@ private struct GridLabelHost: View {
             panel: panel,
             runs: runs,
             isInteractive: false,
-            blocked: false,
             a11yFocus: $focus,
             frameStore: store
         )

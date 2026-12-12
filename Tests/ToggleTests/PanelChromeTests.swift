@@ -241,7 +241,7 @@ final class PanelChromeTests: XCTestCase {
         let previewStore = PanelFrameStore()
         let previewHost = NSHostingView(
             rootView: SettingsPanelPreview(
-                controller: SystemController(),
+                controller: offController(),
                 panel: previewPanel,
                 frameStore: previewStore
             )
@@ -268,6 +268,33 @@ final class PanelChromeTests: XCTestCase {
         }
         live.host.removeFromSuperview()
         previewHost.removeFromSuperview()
+    }
+
+    func testDefaultLayoutFitsEveryActionLabelWithoutScrolling() throws {
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        let controller = SystemController()
+        controller.airDropMode = "Contacts Only"
+        controller.keepAwake = true
+        controller.keepAwakeUntil = controller.keepAwakeClock.addingTimeInterval(42 * 60)
+        let store = PanelFrameStore()
+        let host = NSHostingView(
+            rootView: ContentView(controller: controller, panel: panel, isInteractive: false, frameStore: store)
+                .environment(\.colorScheme, .dark)
+        )
+        let window = try mount(host, size: NSSize(width: ContentView.width, height: 720))
+        defer { window.orderOut(nil); host.removeFromSuperview() }
+        let session = SurfaceSession(panel: panel, store: store, window: window, host: host)
+        let shot = try fittedSnapshot(session)
+        let bounds = try XCTUnwrap(store.root)
+        let bottom = bounds.height - GridTileLabel.panelContentPadding
+        XCTAssertLessThanOrEqual(bounds.height, 600)
+        for id in ToggleID.actionOrder where !id.inMoreMenu {
+            let label = try XCTUnwrap(shot.frames[PanelFrameID.label(id)], id.title)
+            XCTAssertLessThanOrEqual(label.maxY, bottom + 1, id.title)
+        }
+        let row = try panel.state.favorites.map { try XCTUnwrap(shot.frames[PanelFrameID.cell($0)]) }
+        XCTAssertEqual(row.count, 4)
+        XCTAssertTrue(row.allSatisfy { abs($0.minY - row[0].minY) < 1 })
     }
 
     func testHoverPlateIsAFaintFlatFill() throws {
@@ -366,7 +393,7 @@ final class PanelChromeTests: XCTestCase {
         let list = try String(contentsOf: root.appendingPathComponent("ListPanel.swift"), encoding: .utf8)
         let content = try String(contentsOf: root.appendingPathComponent("ContentView.swift"), encoding: .utf8)
         XCTAssertFalse(grid.contains(".help("))
-        XCTAssertFalse(list.contains(".help("))
+        XCTAssertTrue(list.contains(".modifier(OptionHelp("))
         XCTAssertFalse(grid.contains("List {"))
         XCTAssertFalse(list.contains("List {"))
         XCTAssertFalse(grid.contains("Section {"))
@@ -401,12 +428,18 @@ final class PanelChromeTests: XCTestCase {
         return panel
     }
 
+    private func offController() -> SystemController {
+        let controller = SystemController()
+        controller.hideDesktopIcons = true
+        return controller
+    }
+
     private func openSurface(interactive: Bool, installSurface: Bool) throws -> SurfaceSession {
         let panel = try expandedPanel()
         let store = PanelFrameStore()
         let host = NSHostingView(
             rootView: SurfaceHost(
-                controller: SystemController(),
+                controller: offController(),
                 panel: panel,
                 store: store,
                 scheme: .dark,
@@ -414,7 +447,7 @@ final class PanelChromeTests: XCTestCase {
                 installSurface: installSurface
             )
         )
-        let window = try mount(host, size: NSSize(width: 340, height: 900))
+        let window = try mount(host, size: NSSize(width: ContentView.width, height: 900))
         return SurfaceSession(panel: panel, store: store, window: window, host: host)
     }
 
@@ -893,7 +926,8 @@ final class PanelChromeTests: XCTestCase {
 
     private func expectedHeader(in card: CGRect, mode: PanelViewMode) -> CGRect {
         if mode == .grid {
-            return CGRect(x: card.minX + 10, y: card.minY + 9, width: card.width - 20, height: 28)
+            let inset = GridTileLabel.cardHorizontalPadding
+            return CGRect(x: card.minX + inset, y: card.minY, width: card.width - 2 * inset, height: 28)
         }
         return CGRect(x: card.minX, y: card.minY, width: card.width, height: 28)
     }
@@ -1206,7 +1240,6 @@ private struct PanelBitmapHost: View {
                     panel: panel,
                     runs: runs,
                     isInteractive: false,
-                    blocked: false,
                     a11yFocus: $focus,
                     frameStore: store
                 )
@@ -1216,7 +1249,6 @@ private struct PanelBitmapHost: View {
                     panel: panel,
                     runs: runs,
                     isInteractive: false,
-                    blocked: false,
                     expandedID: nil,
                     highlight: 0,
                     a11yFocus: $focus,

@@ -79,12 +79,13 @@ final class SettingsWindowPresenter: NSObject, NSWindowDelegate {
     private func makeWindow(controller: SystemController, panel: TogglePanelModel) -> NSWindow {
         let host = NSHostingView(rootView: SettingsView(controller: controller, panel: panel))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Toggle"
+        window.contentMinSize = NSSize(width: 930, height: 560)
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace]
         window.contentView = host

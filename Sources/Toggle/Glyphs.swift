@@ -97,7 +97,7 @@ extension ToggleID {
         case .nightShift, .trueTone: .orange
         case .keepAwake: .brown
         case .lowPowerMode: .yellow
-        case .doNotDisturb: .indigo
+        case .doNotDisturb, .presentation: .indigo
         default: .accentColor
         }
     }
@@ -114,12 +114,13 @@ extension ToggleID {
         case .mute: .system(isOn ? "speaker.slash.fill" : "speaker.wave.2.fill")
         case .keepAwake: .system("cup.and.saucer.fill")
         case .lowPowerMode: .system("leaf.fill")
-        case .doNotDisturb: .system("moon.circle.fill")
+        case .doNotDisturb: .system("bell.slash.fill")
         case .stageManager: .system("rectangle.stack.fill")
         case .hideDesktopIcons: .system("square.grid.2x2.fill")
         case .hiddenFiles: .system(isOn ? "eye.fill" : "eye.slash")
         case .fileExtensions: .system("doc.badge.ellipsis")
         case .dockAutohide: .system("dock.arrow.down.rectangle")
+        case .presentation: .system("rectangle.on.rectangle")
         case .screenSaver: .system("display")
         case .lockScreen: .system("lock.fill")
         case .sleepDisplay: .system("moon.zzz.fill")

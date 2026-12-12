@@ -19,17 +19,9 @@ enum AirDropMenu {
         mode != "Off"
     }
 
-    static func toggledMode(current: String, restored: String? = nil) -> String {
-        if isOn(current) { return "Off" }
-        if let restored, choices.contains(restored), isOn(restored) { return restored }
-        return "Contacts Only"
-    }
-
-    /// The last non-off mode to restore. An observed on-mode wins; otherwise a stored on-mode is kept.
-    static func rememberedOnMode(stored: String?, observed: String) -> String {
-        if choices.contains(observed), isOn(observed) { return observed }
-        if let stored, choices.contains(stored), isOn(stored) { return stored }
-        return "Contacts Only"
+    /// Broader visibility always requires an explicit choice.
+    static func toggledMode(current: String) -> String {
+        isOn(current) ? "Off" : "Contacts Only"
     }
 
     static func options(selected: String) -> [DropdownOption] {
@@ -95,6 +87,7 @@ enum KeepAwakeMenu {
 
 enum DeviceMenu {
     static let bluetoothSettingsID = "bluetooth-settings"
+    static let soundSettingsID = "sound-settings"
 
     static func options(
         devices: [DeviceChoice],

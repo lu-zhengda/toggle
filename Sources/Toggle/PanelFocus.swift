@@ -43,30 +43,42 @@ struct PanelFocusMap: Equatable, Sendable {
         PanelFocusMap(rows: ids.map { [.tile($0)] }, allowsHorizontal: false)
     }
 
-    func moved(_ current: PanelTarget?, direction: FocusDirection) -> PanelTarget? {
+    func includingFavorites(_ ids: [ToggleID]) -> PanelFocusMap {
+        guard !ids.isEmpty else { return self }
+        var copy = self
+        copy.rows.insert(ids.map { .tile($0) }, at: 0)
+        return copy
+    }
+
+    func column(of target: PanelTarget?) -> Int? {
+        guard let target else { return nil }
+        return index(of: target)?.column
+    }
+
+    func moved(_ current: PanelTarget?, direction: FocusDirection, preferredColumn: Int? = nil) -> PanelTarget? {
         guard let first = rows.first?.first else { return nil }
         guard let current, let position = index(of: current) else { return first }
         let row = position.row
         let column = position.column
         switch direction {
         case .left:
-            guard allowsHorizontal else { return current }
+            guard allowsHorizontal || rows[row].count > 1 else { return current }
             if column > 0 { return rows[row][column - 1] }
             if row > 0, let previous = rows[row - 1].last { return previous }
             return current
         case .right:
-            guard allowsHorizontal else { return current }
+            guard allowsHorizontal || rows[row].count > 1 else { return current }
             if column + 1 < rows[row].count { return rows[row][column + 1] }
             if row + 1 < rows.count, let next = rows[row + 1].first { return next }
             return current
         case .up:
             guard row > 0 else { return current }
             let above = rows[row - 1]
-            return above[min(column, above.count - 1)]
+            return above[min(max(0, preferredColumn ?? column), above.count - 1)]
         case .down:
             guard row + 1 < rows.count else { return current }
             let below = rows[row + 1]
-            return below[min(column, below.count - 1)]
+            return below[min(max(0, preferredColumn ?? column), below.count - 1)]
         }
     }
 

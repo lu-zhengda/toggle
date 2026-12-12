@@ -1,40 +1,82 @@
 # Toggle
 
-A tiny native macOS menu bar app for one-tap system switches. It lives in your
-menu bar, opens a compact grid or list of switches, verifies changes against the real
-system state, and reports failures instead of leaving a misleading switch behind.
+Toggle puts macOS system switches in the menu bar. Open the panel to change a
+setting, see which device is active, or check how much time is left on a timer.
 
-<p align="center">⚙️ Dark Mode · Night Shift · True Tone · Mute · Keep Awake · Wi-Fi · Bluetooth · AirPods · Do Not Disturb · Hidden Files · and more</p>
+## Make the panel yours
 
-## Features
+Pin up to four favorites with the pin button or by right-clicking a control.
+Drag favorites to rearrange them. They stay in the same positions in Grid and
+List, even when a device is unavailable. Settings → Toggles lets you reorder
+sections and controls, hide items, and see the result in a live preview.
 
-**Toggles** (ringed with a check when on; hover any tile for its name):
+A fresh layout starts with Keep Awake, Mute, AirDrop, and Hidden Files. An
+existing custom order or hidden controls leave the favorites row empty until
+you choose what to pin.
 
-- **Dark Mode** — switch appearance
-- **Night Shift** / **True Tone** — display warmth (hidden or disabled when unavailable)
-- **Mute** — output mute; the list menu chooses the output device
-- **Keep Awake** — prevent system sleep, display sleep, or both
-  (`caffeinate -i`, `-d`, or `-i -d`). The switch uses the default duration.
-  The list menu offers 15m, 30m, 1h, 2h, 5h, or indefinite
-- **Low Power Mode** — toggle macOS Low Power Mode. macOS requires administrator
-  approval, which Toggle reuses for the system's brief authorization window
-- **Wi-Fi** — power the actual Wi-Fi interface via CoreWLAN (no `en0` guessing)
-- **Bluetooth** — power the controller on/off (warns before disconnecting your keyboard/mouse)
-- **AirPods** — quick connect/disconnect of the connected or preferred pair;
-  the list menu chooses among paired devices
-- **Do Not Disturb** — verified Focus action (best-effort Control Center scripting;
-  requires Accessibility and never pretends to know the current state)
-- **Hide Desktop Icons** / **Show Hidden Files** / **Show File Extensions**
-- **Dock Auto-hide** — auto-hide the Dock
-- **Stage Manager** — toggle Stage Manager
+Click a grid tile to use it. The small arrow beside it opens its choices. In
+List, click a switch to change it and the row or arrow to see its choices.
+A checkmark means a switch is on. For Desktop Icons, Hidden Files, and File
+Extensions, on always means shown.
 
-**Quick actions**: Screen Saver · Lock Screen · Sleep Display · More. The More
-menu contains Sleep Now, Clear Clipboard, Eject All Disks, confirmed Empty Trash,
-and Quit.
+## Controls
 
-Every control has an explicit VoiceOver label, value, and hint. Slow system work
-runs away from the main thread, the footer shows progress/results, and the menu
-bar icon becomes a coffee cup while Keep Awake is active.
+- **Wi-Fi and Bluetooth** control the system radios. Toggle warns before
+  disconnecting Bluetooth devices.
+- **AirDrop** switches between Off and Contacts Only. Choose Everyone explicitly
+  from the visibility menu.
+- **AirPods** connects or disconnects the selected pair. If several pairs are
+  available and none is selected, the device picker opens first.
+- **Mute** controls the current audio output. Its arrow opens the output picker.
+- **Dark Mode, Night Shift, and True Tone** control appearance and display warmth.
+- **Keep Awake** prevents system sleep, display sleep, or both. Choose the
+  default duration and available timer choices in Settings → General.
+- **Low Power Mode, Do Not Disturb, and Stage Manager** control power, Focus,
+  and window management. Do Not Disturb uses best-effort Control Center
+  scripting and does not report a persistent on/off state.
+- **Finder & Dock** controls desktop icons, hidden files, file extensions,
+  and Dock auto-hide.
+- **Actions** includes Presentation, Screen Saver, Lock Screen, and Sleep Display.
+  The **More** menu holds Sleep Now, Clear Clipboard, Eject All Disks, Empty
+  Trash with confirmation, and Quit.
+
+Each control shows its own progress. Unrelated controls stay available.
+Failures remain visible until dismissed, retried, or resolved.
+
+## Temporary changes
+
+Use the arrow on Dark Mode, Desktop Icons, or Hidden Files to change the
+setting for 15 minutes, 30 minutes, 1 hour, 2 hours, or until 8 AM tomorrow.
+Click the active timer to restore the original setting early, or choose
+**Keep Current Setting** to cancel restoration.
+
+**Presentation** lets you pick how long to hide desktop icons and prevent
+system and display sleep. It leaves an existing Keep Awake timer intact.
+Finder changes can restart Finder. Use **More** to end a timer even when its
+control is hidden.
+
+Toggle checks the current value before restoring a change and leaves manual
+overrides alone. Timers end on normal quit. If the Mac sleeps past a deadline,
+Toggle checks again on wake. After an unexpected exit, Toggle tries to restore
+pending changes the next time it launches. A failed restore offers a retry.
+
+## Keyboard
+
+Record an optional system-wide shortcut under Settings → General → Open Toggle.
+No shortcut is registered by default. Escape cancels recording and Delete
+clears the shortcut.
+
+| While the panel is open | Action |
+| --- | --- |
+| 1–4 | Use the corresponding favorite |
+| Arrow keys | Move focus or navigate a menu |
+| Space | Use the focused control |
+| Return | Open choices, select an option, or use a control without choices |
+| Escape | Go back or dismiss the panel |
+| ⌘1 and ⌘2 | Switch to Grid and List |
+| ⌘E | Edit favorites |
+| ⌘, | Open Settings |
+| ⌘Q | Quit Toggle |
 
 ## Install
 

@@ -49,6 +49,12 @@ enum Shell {
         return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Used only by background preference probes. An unset key and a failed
+    /// read have different meanings when a timed change may need restoring.
+    static func readDefaults(_ domain: String, _ key: String) -> CommandResult {
+        executeBlocking("/usr/bin/defaults", ["read", domain, key], timeout: 5)
+    }
+
     /// Both streams must be drained concurrently; reading only stdout can deadlock
     /// if the child fills the stderr pipe before it exits. After termination, stop
     /// readers with a bounded wait so we never close a `FileHandle` under an

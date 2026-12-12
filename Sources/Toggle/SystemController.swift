@@ -48,6 +48,7 @@ struct ActionFeedback: Equatable, Sendable {
     let message: String
     let symbol: String
     let isError: Bool
+    var control: ToggleID?
 }
 
 /// Owns the live state of every switch and performs the underlying system action.
@@ -102,7 +103,17 @@ final class SystemController: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published private(set) var hasLoadedState = false
     @Published private(set) var feedback: ActionFeedback?
+    @Published private(set) var failures: [ActionFeedback] = []
     @Published private(set) var busyActions: Set<String> = []
+    @Published var temporary: [ToggleID: TemporarySession] = [:]
+    @Published var sessionClock = Date()
+    let sessionEffects: SessionEffects
+    let sessionDefaults: UserDefaults
+    var sessionWatch: Task<Void, Never>?
+    var startingSessions = Set<ToggleID>()
+    var hasPendingSessions: Bool { !temporary.isEmpty || !startingSessions.isEmpty }
+    var presentationPower: PowerAssertion?
+    var endingSessions = false
     @Published private(set) var airPodsDevices: [AirPodsDevice] = []
     @Published private(set) var airPodsSelectedID: String?
 
@@ -133,13 +144,11 @@ final class SystemController: ObservableObject {
     private var settingsRefresh = SettingsRefresh()
     private var feedbackTask: Task<Void, Never>?
     private var airPodsPreferredID: String?
-    private(set) var lastAirDropOnMode: String
 
     nonisolated private static let keepAwakeModeKey = "keepAwakeMode"
     nonisolated private static let defaultKeepAwakeMinutesKey = "defaultKeepAwakeMinutes"
     nonisolated private static let suppressBluetoothWarningKey = "suppressBluetoothWarning"
     nonisolated private static let preferredAirPodsIDKey = "preferredAirPodsID"
-    nonisolated private static let lastAirDropOnModeKey = "lastAirDropOnMode"
     private enum GitHubLinks {
         static let releases: URL = {
             guard let url = URL(string: "https://github.com/lu-zhengda/toggle/releases") else {
@@ -158,12 +167,10 @@ final class SystemController: ObservableObject {
         }()
     }
 
-    init() {
+    init(sessionEffects: SessionEffects = .live, sessionDefaults: UserDefaults = .standard) {
+        self.sessionEffects = sessionEffects
+        self.sessionDefaults = sessionDefaults
         airPodsPreferredID = UserDefaults.standard.string(forKey: Self.preferredAirPodsIDKey)
-        lastAirDropOnMode = AirDropMenu.rememberedOnMode(
-            stored: UserDefaults.standard.string(forKey: Self.lastAirDropOnModeKey),
-            observed: "Off"
-        )
         let storedMode = UserDefaults.standard.string(forKey: Self.keepAwakeModeKey)
         keepAwakeMode = storedMode.flatMap(KeepAwakeMode.init(rawValue:)) ?? .both
         defaultKeepAwakeMinutes = UserDefaults.standard.integer(forKey: Self.defaultKeepAwakeMinutesKey)
@@ -224,7 +231,9 @@ final class SystemController: ObservableObject {
     private func publish(_ finding: RefreshFinding, generation: Int, key: String, epoch: Int) {
         guard generation == refreshGeneration else { return }
         guard probeEpoch.accepts(key: key, captured: epoch) else { return }
+        if case .unreadable = finding { return }
         apply(finding)
+        reconcileTemporaryChange(key: key)
     }
 
     private func settle(_ generation: Int) {
@@ -235,9 +244,9 @@ final class SystemController: ObservableObject {
 
     private static func liveProbes(preferredAirPodsID: String?) -> [RefreshProbe] {
         [
-            RefreshProbe(key: "darkMode") { .darkMode(readDarkMode()) },
-            RefreshProbe(key: "desktopIcons") { .desktopIconsVisible(readDesktopIconsVisible()) },
-            RefreshProbe(key: "hiddenFiles") { .hiddenFiles(readShowHiddenFiles()) },
+            RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) },
+            RefreshProbe(key: "desktopIcons") { SessionEffects.probe(.hideDesktopIcons) },
+            RefreshProbe(key: "hiddenFiles") { SessionEffects.probe(.hiddenFiles) },
             RefreshProbe(key: "fileExtensions") { .fileExtensions(readFileExtensions()) },
             RefreshProbe(key: "dock") { .dockAutohide(readDockAutohide()) },
             RefreshProbe(key: "stageManager") { .stageManager(readStageManager()) },
@@ -265,11 +274,12 @@ final class SystemController: ObservableObject {
 
     private func apply(_ finding: RefreshFinding) {
         switch finding {
+        case .unreadable: return
         case .darkMode(let value):
             guard !busyActions.contains("darkMode") else { return }
             darkMode = value
         case .desktopIconsVisible(let value):
-            guard !busyActions.contains("desktopIcons") else { return }
+            guard !busyActions.contains("desktopIcons"), !busyActions.contains("presentation") else { return }
             hideDesktopIcons = !value
         case .hiddenFiles(let value):
             guard !busyActions.contains("hiddenFiles") else { return }
@@ -309,7 +319,6 @@ final class SystemController: ObservableObject {
         case .airDrop(let mode):
             guard !busyActions.contains("airDrop") else { return }
             airDropMode = mode
-            rememberAirDropOnMode(airDropMode)
         case .lowPower(let enabled, let available):
             lowPowerModeAvailable = available
             guard !busyActions.contains("lowPower") else { return }
@@ -323,6 +332,7 @@ final class SystemController: ObservableObject {
             audioOutputID = current
         case .accessibility(let granted):
             accessibilityGranted = granted
+            clearPermissionFailureIfGranted()
         }
     }
 
@@ -365,6 +375,7 @@ final class SystemController: ObservableObject {
         launchAtLoginStatus = snapshot.launchStatus
         bluetoothWarningSuppressed = snapshot.bluetoothWarningSuppressed
         accessibilityGranted = snapshot.accessibilityGranted
+        clearPermissionFailureIfGranted()
         automationAccess = AutomationAccess.from(status: snapshot.automationStatus)
     }
 
@@ -425,6 +436,24 @@ final class SystemController: ObservableObject {
 
     func openBluetoothSettings() {
         openSystemSettingsPane("x-apple.systempreferences:com.apple.BluetoothSettings")
+    }
+
+    func openSoundSettings() {
+        openSystemSettingsPane("x-apple.systempreferences:com.apple.Sound-Settings.extension")
+    }
+
+    func openSettings(for control: ToggleID) {
+        switch control {
+        case .doNotDisturb where !accessibilityGranted: openAccessibilitySettings()
+        case .doNotDisturb: openSystemSettingsPane("x-apple.systempreferences:com.apple.Focus-Settings.extension")
+        case .bluetooth, .airPods: openBluetoothSettings()
+        case .wifi: openSystemSettingsPane("x-apple.systempreferences:com.apple.wifi-settings-extension")
+        case .mute: openSoundSettings()
+        case .lowPowerMode: openSystemSettingsPane("x-apple.systempreferences:com.apple.Battery-Settings.extension")
+        case .darkMode, .ejectAllDisks, .emptyTrash: openAutomationSettings()
+        case .trueTone, .nightShift: openSystemSettingsPane("x-apple.systempreferences:com.apple.Displays-Settings.extension")
+        default: break
+        }
     }
 
     func resetBluetoothWarning() {
@@ -493,9 +522,17 @@ final class SystemController: ObservableObject {
         await blocking(operation)
     }
 
-    /// Returns false when another action is in flight. A refresh never counts.
-    private func beginAction(_ key: String) -> Bool {
-        guard PanelInteractivity.acceptsActions(busyCount: busyActions.count) else { return false }
+    func canPerform(_ id: ToggleID) -> Bool {
+        toggleAvailability.isEnabled(id) && ActionGate.accepts(id.actionKey, while: busyActions)
+    }
+
+    func isBusy(_ id: ToggleID) -> Bool {
+        busyActions.contains { ToggleID.control(for: $0) == id }
+    }
+
+    func beginAction(_ key: String) -> Bool {
+        guard ActionGate.accepts(key, while: busyActions) else { return false }
+        if let id = ToggleID.control(for: key) { clearFailure(for: id) }
         retireProbes(for: key)
         busyActions.insert(key)
         return true
@@ -507,7 +544,7 @@ final class SystemController: ObservableObject {
         probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
     }
 
-    private func finishAction(
+    func finishAction(
         _ key: String,
         success: Bool,
         successMessage: String,
@@ -515,10 +552,12 @@ final class SystemController: ObservableObject {
     ) {
         retireProbes(for: key)
         busyActions.remove(key)
+        reconcileTemporaryChange(key: key)
         showFeedback(
             success ? successMessage : failureMessage,
             symbol: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-            isError: !success
+            isError: !success,
+            control: ToggleID.control(for: key)
         )
     }
 
@@ -547,10 +586,30 @@ final class SystemController: ObservableObject {
         }
     }
 
-    private func showFeedback(_ message: String, symbol: String, isError: Bool = false) {
-        if !isError, feedback?.isError == true { return }
-        let value = ActionFeedback(message: message, symbol: symbol, isError: isError)
-        feedback = value
+    func dismissFeedback() {
+        feedbackTask?.cancel()
+        if let feedback, feedback.isError { failures.removeAll { $0 == feedback } }
+        feedback = failures.last
+    }
+
+    func hasFailure(_ id: ToggleID) -> Bool {
+        failures.contains { $0.control == id }
+    }
+
+    func clearFailure(for id: ToggleID) {
+        guard hasFailure(id) else { return }
+        failures.removeAll { $0.control == id }
+        if feedback?.control == id { feedback = failures.last }
+    }
+
+    private func clearPermissionFailureIfGranted() {
+        if accessibilityGranted, failures.contains(where: { $0.control == .doNotDisturb && $0.symbol == "hand.raised.fill" }) {
+            clearFailure(for: .doNotDisturb)
+        }
+    }
+
+    func showFeedback(_ message: String, symbol: String, isError: Bool = false, control: ToggleID? = nil) {
+        let value = ActionFeedback(message: message, symbol: symbol, isError: isError, control: control)
         NSAccessibility.post(
             element: NSApp as Any,
             notification: .announcementRequested,
@@ -561,85 +620,27 @@ final class SystemController: ObservableObject {
                     : NSAccessibilityPriorityLevel.medium.rawValue,
             ]
         )
+        if isError {
+            failures = failures.filter { $0.control != control } + [value]
+        } else {
+            if let control { clearFailure(for: control) }
+            guard failures.isEmpty else { return }
+        }
+        feedback = value
         feedbackTask?.cancel()
+        guard !isError else { return }
         feedbackTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: isError ? 5_000_000_000 : 3_000_000_000)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self, self.feedback == value else { return }
             self.feedback = nil
         }
     }
 
-    // MARK: - Dark Mode
+    // MARK: - Appearance and Finder
 
-    func toggleDarkMode() {
-        let target = !darkMode
-        let script = "tell application \"System Events\" to tell appearance preferences to set dark mode to \(target)"
-        performBooleanAction(
-            key: "darkMode",
-            title: "Dark Mode",
-            target: target,
-            apply: { [weak self] in self?.darkMode = $0 },
-            operation: { await Shell.execute("/usr/bin/osascript", ["-e", script]).success },
-            read: { Self.readDarkMode() }
-        )
-    }
-
-    nonisolated private static func readDarkMode() -> Bool {
-        Shell.run("/usr/bin/defaults", ["read", "-g", "AppleInterfaceStyle"])
-            .lowercased() == "dark"
-    }
-
-    // MARK: - Hide Desktop Icons
-
-    func toggleHideDesktopIcons() {
-        let hide = !hideDesktopIcons
-        performBooleanAction(
-            key: "desktopIcons",
-            title: "Hide Desktop Icons",
-            target: hide,
-            apply: { [weak self] in self?.hideDesktopIcons = $0 },
-            operation: {
-                let result = await Shell.execute(
-                    "/usr/bin/defaults",
-                    ["write", "com.apple.finder", "CreateDesktop", "-bool", hide ? "false" : "true"]
-                )
-                guard result.success else { return false }
-                return await Shell.execute("/usr/bin/killall", ["Finder"], timeout: 5).success
-            },
-            read: { !Self.readDesktopIconsVisible() }
-        )
-    }
-
-    nonisolated private static func readDesktopIconsVisible() -> Bool {
-        let value = Shell.run("/usr/bin/defaults", ["read", "com.apple.finder", "CreateDesktop"])
-        return SystemParsing.bool(fromDefaultsOutput: value, default: true)
-    }
-
-    // MARK: - Show Hidden Files
-
-    func toggleHiddenFiles() {
-        let show = !showHiddenFiles
-        performBooleanAction(
-            key: "hiddenFiles",
-            title: "Show Hidden Files",
-            target: show,
-            apply: { [weak self] in self?.showHiddenFiles = $0 },
-            operation: {
-                let result = await Shell.execute(
-                    "/usr/bin/defaults",
-                    ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", show ? "true" : "false"]
-                )
-                guard result.success else { return false }
-                return await Shell.execute("/usr/bin/killall", ["Finder"], timeout: 5).success
-            },
-            read: { Self.readShowHiddenFiles() }
-        )
-    }
-
-    nonisolated private static func readShowHiddenFiles() -> Bool {
-        let value = Shell.run("/usr/bin/defaults", ["read", "com.apple.finder", "AppleShowAllFiles"])
-        return SystemParsing.bool(fromDefaultsOutput: value)
-    }
+    func toggleDarkMode() { togglePreference(.darkMode) }
+    func toggleHideDesktopIcons() { togglePreference(.hideDesktopIcons) }
+    func toggleHiddenFiles() { togglePreference(.hiddenFiles) }
 
     // MARK: - Keep Awake (caffeinate via IOKit power assertion)
 
@@ -655,7 +656,8 @@ final class SystemController: ObservableObject {
             symbol: succeeded
                 ? (on ? "cup.and.saucer.fill" : "checkmark.circle.fill")
                 : "exclamationmark.triangle.fill",
-            isError: !succeeded
+            isError: !succeeded,
+            control: .keepAwake
         )
     }
 
@@ -703,7 +705,7 @@ final class SystemController: ObservableObject {
             let work = DispatchWorkItem { [weak self] in self?.setKeepAwake(false) }
             keepAwakeTimer = work
             DispatchQueue.main.asyncAfter(
-                deadline: .now() + max(0, until.timeIntervalSinceNow),
+                wallDeadline: .now() + max(0, until.timeIntervalSinceNow),
                 execute: work
             )
         }
@@ -735,13 +737,6 @@ final class SystemController: ObservableObject {
         }
     }
 
-    private func rememberAirDropOnMode(_ mode: String) {
-        let next = AirDropMenu.rememberedOnMode(stored: lastAirDropOnMode, observed: mode)
-        guard next != lastAirDropOnMode else { return }
-        lastAirDropOnMode = next
-        UserDefaults.standard.set(next, forKey: Self.lastAirDropOnModeKey)
-    }
-
     private func reconfigureKeepAwake() {
         let until = keepAwakeUntil
         configureKeepAwake(true, until: until, preserveChoice: true)
@@ -750,7 +745,8 @@ final class SystemController: ObservableObject {
                 ? "Keep Awake now uses \(keepAwakeMode.title.lowercased())."
                 : "Couldn’t update the Keep Awake assertion.",
             symbol: keepAwake ? "cup.and.saucer.fill" : "exclamationmark.triangle.fill",
-            isError: !keepAwake
+            isError: !keepAwake,
+            control: .keepAwake
         )
     }
 
@@ -813,7 +809,7 @@ final class SystemController: ObservableObject {
 
     func toggleWifi() {
         guard wifiAvailable else {
-            showFeedback("Wi-Fi unavailable.", symbol: "wifi.exclamationmark", isError: true)
+            showFeedback("Wi-Fi unavailable.", symbol: "wifi.exclamationmark", isError: true, control: .wifi)
             return
         }
         let target = !wifi
@@ -908,7 +904,7 @@ final class SystemController: ObservableObject {
 
     func toggleAirPods() {
         guard let device = selectedAirPods else {
-            showFeedback("Select AirPods.", symbol: "airpods", isError: true)
+            showFeedback("Choose AirPods.", symbol: "airpods", isError: true, control: .airPods)
             return
         }
         guard beginAction("airPods") else { return }
@@ -920,7 +916,7 @@ final class SystemController: ObservableObject {
     func selectAirPodsDevice(_ id: String) {
         guard let device = airPodsDevices.first(where: { $0.id == id }) else { return }
         if device.isConnected {
-            guard PanelInteractivity.acceptsActions(busyCount: busyActions.count) else { return }
+            guard canPerform(.airPods) else { return }
             retireProbes(for: "airPods")
         } else {
             guard beginAction("airPods") else { return }
@@ -930,7 +926,7 @@ final class SystemController: ObservableObject {
         airPodsSelectedID = id
         airPodsConnected = device.isConnected
         guard !device.isConnected else {
-            showFeedback("\(device.name) selected.", symbol: "airpods")
+            showFeedback("\(device.name) selected.", symbol: "airpods", control: .airPods)
             return
         }
         airPodsConnected = true
@@ -974,8 +970,9 @@ final class SystemController: ObservableObject {
     func toggleDoNotDisturb() {
         guard AXIsProcessTrusted() else {
             accessibilityGranted = false
-            showFeedback("Accessibility needed.", symbol: "hand.raised.fill", isError: true)
-            openAccessibilitySettings()
+            showFeedback(
+                "Do Not Disturb needs Accessibility.", symbol: "hand.raised.fill", isError: true, control: .doNotDisturb
+            )
             return
         }
         accessibilityGranted = true
@@ -1007,7 +1004,7 @@ final class SystemController: ObservableObject {
                 "doNotDisturb",
                 success: result.success,
                 successMessage: "Do Not Disturb toggled.",
-                failureMessage: "Couldn’t toggle Do Not Disturb. Control Center may have changed."
+                failureMessage: "Check Do Not Disturb in Control Center → Focus."
             )
         }
     }
@@ -1116,7 +1113,8 @@ final class SystemController: ObservableObject {
                 self.showFeedback(
                     "macOS didn’t apply the Low Power Mode change.",
                     symbol: "exclamationmark.triangle.fill",
-                    isError: true
+                    isError: true,
+                    control: .lowPowerMode
                 )
             case .cancelled:
                 self.showFeedback(
@@ -1127,7 +1125,8 @@ final class SystemController: ObservableObject {
                 self.showFeedback(
                     "Couldn’t change Low Power Mode: \(message)",
                     symbol: "exclamationmark.triangle.fill",
-                    isError: true
+                    isError: true,
+                    control: .lowPowerMode
                 )
             }
         }
@@ -1198,7 +1197,6 @@ final class SystemController: ObservableObject {
             let actual = await Self.offMain { Self.readAirDrop() }
             guard let self else { return }
             self.airDropMode = result.success ? actual : previous
-            self.rememberAirDropOnMode(self.airDropMode)
             self.finishAction(
                 "airDrop",
                 success: reloadSucceeded && actual == mode,
@@ -1217,7 +1215,7 @@ final class SystemController: ObservableObject {
 
     func clearClipboard() {
         NSPasteboard.general.clearContents()
-        showFeedback("Clipboard cleared.", symbol: "clipboard.fill")
+        showFeedback("Clipboard cleared.", symbol: "clipboard.fill", control: .clearClipboard)
     }
 
     func ejectAllDisks() {

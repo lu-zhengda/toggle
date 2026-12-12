@@ -2,66 +2,55 @@ import AppKit
 import SwiftUI
 
 struct ContentView: View {
+    static let width = GridTileLabel.defaultPanelWidth
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
     var isInteractive = true
     var maxScrollHeight: CGFloat = 520
     var openSettings: () -> Void = {}
-    var frameStore: PanelFrameStore? = nil
+    var dismissPanel: (() -> Void)?
+    var frameStore: PanelFrameStore?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var panelFocused: Bool
     @AccessibilityFocusState private var a11yFocus: PanelTarget?
     @State private var current: PanelTarget?
+    @State private var preferredColumn: Int?
     @State private var menu = DropdownInteraction()
+    @State private var editing = false
     @State private var highlight = 0
     @State private var measurement = PanelMeasurement()
-    @State private var panelSize = CGSize(width: 340, height: 1)
-    @State private var pendingPicks: [DeferredPick] = []
+    @State private var panelSize = PanelSizeKey.defaultValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            header
-            FittingScroll(
-                maxHeight: maxScrollHeight,
-                measurement: $measurement,
-                scrollTarget: scrollTarget
-            ) {
-                Group {
-                    if panel.viewMode == .grid {
-                        GridPanel(
-                            controller: controller,
-                            panel: panel,
-                            runs: runs,
-                            isInteractive: isInteractive,
-                            blocked: controlsBlocked,
-                            a11yFocus: $a11yFocus,
-                            frameStore: frameStore
-                        )
-                    } else {
-                        ListPanel(
-                            controller: controller,
-                            panel: panel,
-                            runs: runs,
-                            isInteractive: isInteractive,
-                            blocked: controlsBlocked,
-                            expandedID: menu.expandedID,
-                            highlight: highlight,
-                            a11yFocus: $a11yFocus,
-                            onToggleExpand: toggleExpanded,
-                            onPick: pick,
-                            frameStore: frameStore
-                        )
-                    }
+            if editing {
+                HStack {
+                    Text("Favorites").font(.headline)
+                    Spacer()
+                    Button("Done") { closeEditor() }
+                        .keyboardShortcut(.defaultAction)
                 }
+                .frame(height: 32)
+                .padding(.horizontal, 4)
+                FavoritesEditor(panel: panel, availability: controller.toggleAvailability)
+            } else if let id = standaloneOptions {
+                choices(for: id)
+            } else {
+                header
+                if !panel.state.favorites.isEmpty {
+                    favorites
+                    Divider().padding(.horizontal, 6)
+                }
+                content
             }
-            if showsStatus {
-                status
+            if let feedback = controller.feedback, !editing, feedback.isError || feedback.control?.inMoreMenu == true {
+                FeedbackRow(controller: controller, feedback: feedback)
             }
         }
         .padding(12)
-        .frame(width: panel.viewMode == .list ? 320 : 340)
+        .frame(width: Self.width)
         .reportPanelRoot(to: frameStore)
         .background {
             GeometryReader { proxy in
@@ -76,17 +65,25 @@ struct ContentView: View {
                 PanelOpenNotifier(
                     onOpen: {
                         panel.notePanelOpened()
+                        panelFocused = true
                         guard PanelRefreshPolicy.shouldRefresh(.becameVisible, isInteractive: true) else { return }
                         controller.refresh()
                     },
-                    onClose: { panel.notePanelClosed() },
+                    onClose: { panel.notePanelClosed(); resetNavigation() },
                     onResignKey: { panel.notePanelResignedKey() },
-                    onHidden: { panel.notePanelHidden() },
+                    onHidden: { panel.notePanelHidden(); resetNavigation() },
                     onOccluded: { panel.notePanelOccluded() }
                 )
             }
         }
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
+        .overlay {
+            if !isInteractive {
+                RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
         .background(alignment: .topLeading) {
             PanelIdentityMarker()
                 .frame(width: 1, height: 1)
@@ -100,48 +97,57 @@ struct ContentView: View {
         .focusable(isInteractive)
         .focused($panelFocused)
         .focusEffectDisabled()
-        .onKeyPress(phases: .down) { press in
-            handle(press)
-        }
+        .onKeyPress(phases: [.down, .repeat]) { handle($0) }
         .onAppear {
             guard PanelRefreshPolicy.shouldRefresh(.appeared, isInteractive: isInteractive) else { return }
             controller.refresh()
             panelFocused = true
         }
         .onChange(of: panel.viewMode) { _, _ in
-            menu = DropdownInteraction()
+            resetNavigation()
             measurement = PanelMeasurement()
         }
-        .onChange(of: controller.busyActions) { _, _ in
-            deliverPendingPick()
+        .onChange(of: panel.state.favorites) { _, _ in
+            current = nil
+            preferredColumn = nil
+            menu = DropdownInteraction()
         }
         .onChange(of: a11yFocus) { _, newValue in
             if let newValue { current = newValue }
         }
+        .onChange(of: expandedOptions.map(\.id)) { _, ids in
+            if ids.isEmpty { closeMenu() }
+            highlight = min(highlight, max(0, ids.count - 1))
+        }
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Text("Toggle")
-                .font(.callout.weight(.semibold))
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 4)
             viewSwitch
             Spacer(minLength: 8)
-            ForEach(HeaderChrome.actions, id: \.self) { action in
+            ForEach(HeaderAction.allCases, id: \.self) { action in
                 headerButton(action)
             }
+            MoreMenu(controller: controller, panel: panel, interactive: isInteractive)
         }
     }
 
     private func headerButton(_ action: HeaderAction) -> some View {
         Button {
-            HeaderDispatch.perform(
-                action,
-                openSettings: { openSettings() },
-                terminate: { NSApp.terminate(nil) }
-            )
+            guard isInteractive else { return }
+            switch action {
+            case .favorites:
+                resetNavigation()
+                editing = true
+            case .settings:
+                openSettings()
+            }
         } label: {
             Image(systemName: action.symbol)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .medium))
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
@@ -150,7 +156,247 @@ struct ContentView: View {
         .help(action.accessibilityLabel)
         .accessibilityLabel(action.accessibilityLabel)
         .modifier(CommandShortcut(enabled: isInteractive, key: KeyEquivalent(action.shortcut)))
-        .disabled(!isInteractive)
+    }
+
+    private var favorites: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: TogglePanelState.favoriteLimit),
+            spacing: 0
+        ) {
+            ForEach(Array(panel.state.favorites.enumerated()), id: \.element) { index, id in
+                GridTile(
+                    id: id, controller: controller, panel: panel,
+                    isInteractive: isInteractive,
+                    a11yFocus: $a11yFocus, frameStore: frameStore,
+                    focused: current == .tile(id),
+                    onActivate: activate, onOpen: open
+                )
+                .draggable(id.rawValue)
+                .dropDestination(for: String.self) { items, _ in
+                    guard isInteractive, let raw = items.first, let source = ToggleID(rawValue: raw),
+                          panel.state.favorites.contains(source) else { return false }
+                    panel.pin(source, at: index)
+                    return true
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Favorites")
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if runs.isEmpty {
+            if panel.state.favorites.isEmpty {
+                Button("Show Controls…", action: openSettings)
+                    .frame(maxWidth: .infinity, minHeight: 60)
+            }
+        } else {
+            FittingScroll(
+                maxHeight: maxScrollHeight - (panel.state.favorites.isEmpty ? 0 : 80),
+                measurement: $measurement,
+                scrollTarget: scrollTarget
+            ) {
+                if panel.viewMode == .grid {
+                    GridPanel(
+                        controller: controller, panel: panel, runs: runs, isInteractive: isInteractive,
+                        a11yFocus: $a11yFocus, frameStore: frameStore,
+                        focused: current, onActivate: activate, onOpen: open
+                    )
+                } else {
+                    ListPanel(
+                        controller: controller, panel: panel, runs: runs, isInteractive: isInteractive,
+                        expandedID: menu.expandedID, highlight: highlight, a11yFocus: $a11yFocus,
+                        onToggleExpand: toggleExpanded, onPick: pick, frameStore: frameStore,
+                        focused: current, onActivate: activate
+                    )
+                }
+            }
+        }
+    }
+
+    private func choices(for id: ToggleID) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button(action: closeMenu) {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(OptionHelp(title: "Back"))
+                Text(id == .mute ? "Audio Output" : id.title).font(.headline)
+                Spacer(minLength: 0)
+                if let value = ToggleActions.subtitle(id, controller: controller) {
+                    Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                PinButton(panel: panel, id: id)
+            }
+            .frame(height: 32)
+            FittingScroll(
+                maxHeight: maxScrollHeight, measurement: $measurement,
+                scrollTarget: PanelScrollTarget.option(id, index: highlight)
+            ) {
+                PanelOptions(id: id, options: expandedOptions, highlight: highlight, onPick: pick)
+                    .disabled(!controller.canPerform(id))
+            }
+        }
+    }
+
+    private var standaloneOptions: ToggleID? {
+        guard let id = menu.expandedID else { return nil }
+        return panel.viewMode == .grid || panel.state.favorites.contains(id) ? id : nil
+    }
+
+    private var scrollTarget: String? {
+        if let focusedTile, panel.state.favorites.contains(focusedTile) { return nil }
+        return PanelScrollTarget.visible(expandedID: menu.expandedID, highlight: highlight, focused: current)
+    }
+
+    private var runs: [ToggleRun] {
+        panel.state.panelRuns(using: controller.toggleAvailability)
+    }
+
+    private var focusMap: PanelFocusMap {
+        let map: PanelFocusMap = panel.viewMode == .grid
+            ? .grid(runs: runs, collapsed: panel.state.collapsed)
+            : .list(ids: runs.flatMap(\.ids))
+        return map.includingFavorites(panel.state.favorites)
+    }
+
+    private var expandedOptions: [DropdownOption] {
+        guard let id = menu.expandedID else { return [] }
+        return ToggleActions.options(
+            for: id, controller: controller, menuMinutes: panel.state.keepAwakeMenu.menuMinutes
+        )
+    }
+
+    private var focusedTile: ToggleID? {
+        if case .tile(let id) = current { return id }
+        return nil
+    }
+
+    private func activate(_ id: ToggleID) {
+        guard isInteractive, controller.canPerform(id) else { return }
+        if ToggleActions.needsChoice(id, controller: controller) {
+            open(id)
+        } else {
+            ToggleActions.trigger(id, controller: controller)
+        }
+    }
+
+    private func open(_ id: ToggleID) {
+        guard isInteractive, controller.canPerform(id), id.hasDropdown else { return }
+        menu.expandedID = id
+        current = .tile(id)
+        preferredColumn = nil
+        highlight = expandedOptions.firstIndex { $0.isSelected } ?? 0
+        panelFocused = true
+    }
+
+    private func toggleExpanded(_ id: ToggleID) {
+        if menu.expandedID == id { closeMenu() } else { open(id) }
+    }
+
+    private func closeMenu() {
+        guard let id = menu.expandedID else { return }
+        menu = DropdownInteraction()
+        current = .tile(id)
+        a11yFocus = current
+        panelFocused = true
+    }
+
+    private func resetNavigation() {
+        menu = DropdownInteraction()
+        editing = false
+        current = nil
+        preferredColumn = nil
+        highlight = 0
+    }
+
+    private func closeEditor() {
+        resetNavigation()
+        panelFocused = true
+    }
+
+    private func pick(_ id: ToggleID, _ option: DropdownOption) {
+        guard isInteractive, controller.canPerform(id), expandedOptions.contains(option),
+              menu.closeForPick(id) else { return }
+        current = .tile(id)
+        a11yFocus = current
+        panelFocused = true
+        ToggleActions.apply(option, for: id, controller: controller)
+    }
+
+    private func handle(_ press: KeyPress) -> KeyPress.Result {
+        guard isInteractive else { return .ignored }
+        if press.phase == .repeat, ![KeyEquivalent.upArrow, .downArrow, .leftArrow, .rightArrow].contains(press.key) {
+            return .handled
+        }
+        if editing {
+            guard press.key == .escape else { return .ignored }
+            closeEditor()
+            return .handled
+        }
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        if menu.expandedID == nil, let number = Int(press.characters), number > 0,
+           panel.state.favorites.indices.contains(number - 1) {
+            let id = panel.state.favorites[number - 1]
+            current = .tile(id)
+            preferredColumn = nil
+            activate(id)
+            return .handled
+        }
+        switch press.key {
+        case .upArrow, .downArrow:
+            let up = press.key == .upArrow
+            if menu.expandedID != nil {
+                highlight = MenuKeyboard.highlight(current: highlight, count: expandedOptions.count, delta: up ? -1 : 1)
+            } else {
+                move(up ? .up : .down)
+            }
+        case .leftArrow, .escape:
+            if menu.expandedID != nil {
+                closeMenu()
+            } else if press.key == .leftArrow {
+                move(.left)
+            } else if let dismissPanel {
+                dismissPanel()
+            } else { return .ignored }
+        case .rightArrow:
+            if panel.viewMode == .list, let id = focusedTile, id.hasDropdown,
+               !panel.state.favorites.contains(id) {
+                open(id)
+            } else if menu.expandedID == nil {
+                move(.right)
+            }
+        case .return, .space:
+            if let id = menu.expandedID, expandedOptions.indices.contains(highlight) {
+                pick(id, expandedOptions[highlight])
+            } else if press.key == .return, let id = focusedTile, id.hasDropdown {
+                open(id)
+            } else if let current, focusMap.rows.contains(where: { $0.contains(current) }) {
+                switch current {
+                case .section(let section, _): panel.toggleCollapsed(section)
+                case .tile(let id): activate(id)
+                }
+            } else {
+                move(.down)
+            }
+        default: return .ignored
+        }
+        return .handled
+    }
+
+    private func move(_ direction: FocusDirection) {
+        let map = focusMap
+        switch direction {
+        case .up, .down: preferredColumn = preferredColumn ?? map.column(of: current)
+        case .left, .right: preferredColumn = nil
+        }
+        current = map.moved(current, direction: direction, preferredColumn: preferredColumn)
+        a11yFocus = current
     }
 
     private var viewSwitch: some View {
@@ -191,217 +437,6 @@ struct ContentView: View {
         .modifier(CommandShortcut(enabled: isInteractive, key: key))
     }
 
-    private var status: some View {
-        HStack(spacing: 6) {
-            if let caption = PanelChrome.refreshCaption {
-                ProgressView().controlSize(.small)
-                Text(caption)
-            } else if !controller.busyActions.isEmpty {
-                ProgressView().controlSize(.small)
-                Text("Applying…")
-            } else if let feedback = controller.feedback {
-                Image(systemName: feedback.symbol)
-                    .accessibilityHidden(true)
-                Text(feedback.message)
-                    .lineLimit(1)
-                    .foregroundStyle(feedback.isError ? Color.red : Color.secondary)
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var scrollTarget: String? {
-        guard panel.viewMode == .list else { return nil }
-        return PanelScrollTarget.visible(
-            expandedID: menu.expandedID,
-            highlight: highlight,
-            focused: current
-        )
-    }
-
-    private var showsStatus: Bool {
-        PanelChrome.refreshCaption != nil || !controller.busyActions.isEmpty || controller.feedback != nil
-    }
-
-    private var controlsBlocked: Bool {
-        PanelInteractivity.controlsBlocked(busyCount: controller.busyActions.count)
-    }
-
-    private var displayedIDs: [ToggleID] {
-        panel.state.displayed(using: controller.toggleAvailability)
-    }
-
-    private var runs: [ToggleRun] {
-        panel.state.sectionRuns(in: displayedIDs)
-    }
-
-    private var focusMap: PanelFocusMap {
-        if panel.viewMode == .grid {
-            return .grid(runs: runs, collapsed: panel.state.collapsed)
-        }
-        return .list(ids: displayedIDs)
-    }
-
-    private var expandedOptions: [DropdownOption] {
-        guard let expandedID = menu.expandedID else { return [] }
-        return ToggleActions.options(
-            for: expandedID,
-            controller: controller,
-            menuMinutes: panel.state.keepAwakeMenu.menuMinutes
-        )
-    }
-
-    private func handle(_ press: KeyPress) -> KeyPress.Result {
-        guard isInteractive else { return .ignored }
-        switch press.key {
-        case .upArrow:
-            if menu.expandedID != nil {
-                highlight = MenuKeyboard.highlight(current: highlight, count: expandedOptions.count, delta: -1)
-            } else {
-                move(.up)
-            }
-            return .handled
-        case .downArrow:
-            if menu.expandedID != nil {
-                highlight = MenuKeyboard.highlight(current: highlight, count: expandedOptions.count, delta: 1)
-            } else {
-                move(.down)
-            }
-            return .handled
-        case .leftArrow:
-            if menu.expandedID != nil {
-                menu = DropdownInteraction()
-                return .handled
-            }
-            guard panel.viewMode == .grid else { return .ignored }
-            move(.left)
-            return .handled
-        case .rightArrow:
-            if panel.viewMode == .list, menu.expandedID == nil, let id = focusedTile, id.hasDropdown {
-                open(id)
-                return .handled
-            }
-            guard panel.viewMode == .grid else { return .ignored }
-            move(.right)
-            return .handled
-        case .escape:
-            guard menu.expandedID != nil else { return .ignored }
-            menu = DropdownInteraction()
-            return .handled
-        case .return:
-            if menu.expandedID != nil {
-                confirmHighlight()
-                return .handled
-            }
-            if panel.viewMode == .list, let id = focusedTile, id.hasDropdown {
-                open(id)
-                return .handled
-            }
-            activateFocused()
-            return .handled
-        case .space:
-            guard menu.expandedID == nil else { return .ignored }
-            activateFocused()
-            return .handled
-        default:
-            return .ignored
-        }
-    }
-
-    private var focusedTile: ToggleID? {
-        if case .tile(let id) = current { return id }
-        return nil
-    }
-
-    private func move(_ direction: FocusDirection) {
-        current = focusMap.moved(current, direction: direction)
-        a11yFocus = current
-    }
-
-    private func open(_ id: ToggleID) {
-        let options = ToggleActions.options(
-            for: id,
-            controller: controller,
-            menuMinutes: panel.state.keepAwakeMenu.menuMinutes
-        )
-        guard !options.isEmpty else { return }
-        if menu.expandedID != id {
-            menu.toggle(id)
-        }
-        current = .tile(id)
-        highlight = options.firstIndex { $0.isSelected } ?? 0
-        a11yFocus = .tile(id)
-    }
-
-    private func toggleExpanded(_ id: ToggleID) {
-        menu.toggle(id)
-        guard menu.expandedID == id else { return }
-        let options = ToggleActions.options(
-            for: id,
-            controller: controller,
-            menuMinutes: panel.state.keepAwakeMenu.menuMinutes
-        )
-        highlight = options.firstIndex { $0.isSelected } ?? 0
-        current = .tile(id)
-        a11yFocus = .tile(id)
-    }
-
-    private func confirmHighlight() {
-        guard let expandedID = menu.expandedID, expandedOptions.indices.contains(highlight) else { return }
-        pick(expandedID, expandedOptions[highlight])
-    }
-
-    private func pick(_ id: ToggleID, _ option: DropdownOption) {
-        guard menu.closeForPick(id) else { return }
-        guard controller.toggleAvailability.isEnabled(id) else { return }
-        let request = DeferredPick(id: id, optionID: option.id)
-        let queued = PickQueue.enqueue(request, onto: pendingPicks, acceptsActions: acceptsActions)
-        if queued.isEmpty {
-            ToggleActions.apply(option, for: id, controller: controller)
-        } else {
-            pendingPicks = queued
-        }
-        current = .tile(id)
-        a11yFocus = .tile(id)
-    }
-
-    private var acceptsActions: Bool {
-        ActionGate.accepts(busyCount: controller.busyActions.count)
-    }
-
-    private func deliverPendingPick() {
-        guard acceptsActions, !pendingPicks.isEmpty else { return }
-        let pendingPick = pendingPicks.removeFirst()
-        let options = ToggleActions.options(
-            for: pendingPick.id,
-            controller: controller,
-            menuMinutes: panel.state.keepAwakeMenu.menuMinutes
-        )
-        guard let option = options.first(where: { $0.id == pendingPick.optionID }) else {
-            deliverPendingPick()
-            return
-        }
-        ToggleActions.apply(option, for: pendingPick.id, controller: controller)
-        if acceptsActions {
-            deliverPendingPick()
-        }
-    }
-
-    private func activateFocused() {
-        switch current {
-        case .section(let section, _):
-            panel.toggleCollapsed(section)
-        case .tile(let id):
-            guard controller.toggleAvailability.isEnabled(id), !controlsBlocked else { return }
-            ToggleActions.trigger(id, controller: controller)
-        case nil:
-            current = focusMap.moved(nil, direction: .down)
-            a11yFocus = current
-        }
-    }
 }
 
 struct PanelIdentityMarker: NSViewRepresentable {
@@ -452,7 +487,7 @@ private struct FittingScroll<Content: View>: View {
                         }
                     }
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.automatic)
             .scrollBounceBehavior(.basedOnSize)
             .onPreferenceChange(ContentHeightKey.self) { measured in
                 var next = measurement
@@ -479,7 +514,7 @@ private struct ContentHeightKey: PreferenceKey {
 }
 
 private struct PanelSizeKey: PreferenceKey {
-    static let defaultValue = CGSize(width: 340, height: 1)
+    static let defaultValue = CGSize(width: GridTileLabel.defaultPanelWidth, height: 1)
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         let next = nextValue()
         if next.height > 1 {

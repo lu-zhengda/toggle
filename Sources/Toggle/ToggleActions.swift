@@ -30,10 +30,11 @@ enum ToggleActions {
         case .lowPowerMode: controller.lowPowerMode
         case .doNotDisturb: nil
         case .stageManager: controller.stageManager
-        case .hideDesktopIcons: controller.hideDesktopIcons
+        case .hideDesktopIcons: !controller.hideDesktopIcons
         case .hiddenFiles: controller.showHiddenFiles
         case .fileExtensions: controller.showFileExtensions
         case .dockAutohide: controller.dockAutohide
+        case .presentation: controller.presentationPower != nil
         case .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             nil
         }
@@ -41,6 +42,12 @@ enum ToggleActions {
 
     @MainActor
     static func subtitle(_ id: ToggleID, controller: SystemController) -> String? {
+        guard controller.toggleAvailability.isEnabled(id) else { return "Unavailable" }
+        if let session = controller.temporary[id] {
+            if session.needsRetry { return "Restore failed" }
+            let remaining = KeepAwakeMenu.remainingMinutes(until: session.end, now: controller.sessionClock)
+            return KeepAwakeMenu.valueText(isOn: true, remainingMinutes: remaining, indefinite: false)
+        }
         switch id {
         case .wifi:
             guard controller.wifi else { return nil }
@@ -49,7 +56,7 @@ enum ToggleActions {
         case .airDrop:
             return controller.airDropMode
         case .airPods:
-            return controller.selectedAirPods?.name
+            return controller.selectedAirPods?.name ?? "\(controller.airPodsDevices.count) pairs"
         case .mute:
             return controller.audioDevices.first { $0.id == controller.audioOutputID }?.name
         case .keepAwake:
@@ -62,15 +69,48 @@ enum ToggleActions {
                 remainingMinutes: remaining,
                 indefinite: controller.keepAwake && controller.keepAwakeUntil == nil
             )
-        case .bluetooth, .darkMode, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb,
-             .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
+        case .hideDesktopIcons, .hiddenFiles, .fileExtensions:
+            return isOn(id, controller: controller) == true ? "Shown" : "Hidden"
+        case .bluetooth, .darkMode, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb, .presentation,
+             .stageManager, .dockAutohide,
              .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             return nil
         }
     }
 
     @MainActor
+    static func gridValue(_ id: ToggleID, controller: SystemController) -> String? {
+        if !controller.toggleAvailability.isEnabled(id) { return "Unavailable" }
+        if controller.isBusy(id) { return "Applying…" }
+        if let active = controller.temporary[id] {
+            if active.needsRetry { return "Retry" }
+            return shortTime(until: active.end, now: controller.sessionClock)
+        }
+        if id == .keepAwake, controller.keepAwake {
+            guard let end = controller.keepAwakeUntil else { return "Indefinite" }
+            return shortTime(until: end, now: controller.keepAwakeClock)
+        }
+        return subtitle(id, controller: controller)
+    }
+
+    static func shortTime(until end: Date, now: Date) -> String {
+        let minutes = KeepAwakeMenu.remainingMinutes(until: end, now: now)
+        if minutes < 60 { return minutes == 0 ? "Ending…" : "\(minutes)m left" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours)h left" : "\(hours)h \(rest)m"
+    }
+
+    @MainActor
+    static func needsChoice(_ id: ToggleID, controller: SystemController) -> Bool {
+        (id == .airPods && controller.selectedAirPods == nil)
+            || (id == .presentation && controller.temporary[.presentation] == nil)
+    }
+
+    @MainActor
     static func accessibilityValue(_ id: ToggleID, controller: SystemController) -> String {
+        guard controller.toggleAvailability.isEnabled(id) else { return "Unavailable" }
+        if controller.isBusy(id) { return "Applying change" }
         if id == .keepAwake {
             let now = controller.keepAwakeClock
             let remaining = controller.keepAwakeUntil.map {
@@ -83,32 +123,34 @@ enum ToggleActions {
             )
         }
         if id == .doNotDisturb || id.isMomentary { return "Action" }
-        if let subtitle = subtitle(id, controller: controller), id == .airDrop || id == .mute || id == .wifi || id == .airPods {
-            let state = isOn(id, controller: controller) == true ? "On" : "Off"
-            return "\(state), \(subtitle)"
+        let on = isOn(id, controller: controller) == true
+        let state: String
+        switch id {
+        case .hideDesktopIcons, .hiddenFiles, .fileExtensions: state = on ? "Shown" : "Hidden"
+        case .mute: state = on ? "Muted" : "Not muted"
+        case .airPods: state = on ? "Connected" : "Disconnected"
+        default: state = on ? "On" : "Off"
         }
-        return isOn(id, controller: controller) == true ? "On" : "Off"
+        guard let value = subtitle(id, controller: controller), state != value else { return state }
+        return id == .airDrop ? value : "\(state), \(value)"
     }
 
     static func accessibilityHint(_ id: ToggleID, offersMenu: Bool = false) -> String {
         if offersMenu, id.hasDropdown { return "Shows choices" }
         if id.isMomentary { return "Performs \(id.title)" }
+        if id == .presentation { return "Choose how long to hide desktop icons and prevent sleep, or end the presentation" }
         if id == .doNotDisturb { return "Toggles Do Not Disturb" }
         return "Toggles \(id.title)"
     }
 
     @MainActor
     static func trigger(_ id: ToggleID, controller: SystemController) {
+        guard controller.canPerform(id) else { return }
         switch id {
         case .wifi: controller.toggleWifi()
         case .bluetooth: controller.toggleBluetooth()
         case .airDrop:
-            controller.setAirDrop(
-                AirDropMenu.toggledMode(
-                    current: controller.airDropMode,
-                    restored: controller.lastAirDropOnMode
-                )
-            )
+            controller.setAirDrop(AirDropMenu.toggledMode(current: controller.airDropMode))
         case .airPods: controller.toggleAirPods()
         case .darkMode: controller.toggleDarkMode()
         case .nightShift: controller.toggleNightShift()
@@ -122,6 +164,7 @@ enum ToggleActions {
         case .hiddenFiles: controller.toggleHiddenFiles()
         case .fileExtensions: controller.toggleFileExtensions()
         case .dockAutohide: controller.toggleDockAutohide()
+        case .presentation: _ = controller.endIfTemporary(.presentation)
         case .screenSaver: controller.startScreenSaver()
         case .lockScreen: controller.lockScreen()
         case .sleepDisplay: controller.sleepDisplay()
@@ -156,8 +199,17 @@ enum ToggleActions {
         case .mute:
             DeviceMenu.options(
                 devices: controller.audioDevices.map { DeviceChoice(id: String($0.id), title: $0.name) },
-                selectedID: String(controller.audioOutputID)
+                selectedID: String(controller.audioOutputID),
+                trailingAction: DeviceChoice(id: DeviceMenu.soundSettingsID, title: "Sound Settings…")
             )
+        case .darkMode:
+            SessionMenu.options(setting: .darkMode, active: controller.temporary[id], current: controller.darkMode)
+        case .hideDesktopIcons:
+            SessionMenu.options(setting: .hideDesktopIcons, active: controller.temporary[id], current: controller.hideDesktopIcons)
+        case .hiddenFiles:
+            SessionMenu.options(setting: .hiddenFiles, active: controller.temporary[id], current: controller.showHiddenFiles)
+        case .presentation:
+            SessionMenu.options(setting: .presentation, active: controller.temporary[id], current: false)
         default:
             []
         }
@@ -165,6 +217,7 @@ enum ToggleActions {
 
     @MainActor
     static func apply(_ option: DropdownOption, for id: ToggleID, controller: SystemController) {
+        guard controller.canPerform(id) else { return }
         switch id {
         case .airDrop:
             controller.setAirDrop(option.id)
@@ -179,8 +232,14 @@ enum ToggleActions {
                 controller.setKeepAwake(true, minutes: minutes)
             }
         case .mute:
-            if let raw = UInt32(option.id) {
+            if option.id == DeviceMenu.soundSettingsID {
+                controller.openSoundSettings()
+            } else if let raw = UInt32(option.id) {
                 controller.selectAudioDevice(AudioDeviceID(raw))
+            }
+        case .darkMode, .hideDesktopIcons, .hiddenFiles, .presentation:
+            if let setting = TemporarySetting(rawValue: id.rawValue) {
+                controller.selectSessionOption(option.id, for: setting)
             }
         default:
             break

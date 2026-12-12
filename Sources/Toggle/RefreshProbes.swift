@@ -82,7 +82,11 @@ struct ProbeEpoch: Equatable {
 
     /// An audio-output change also replaces the mute value for the new device.
     static func keysRetired(byAction key: String) -> [String] {
-        key == "audio" ? [key, "mute"] : [key]
+        switch key {
+        case "audio": [key, "mute"]
+        case "presentation": [key, "desktopIcons"]
+        default: [key]
+        }
     }
 }
 
@@ -92,6 +96,7 @@ struct RefreshProbe: Sendable {
 }
 
 enum RefreshFinding: Sendable {
+    case unreadable
     case darkMode(Bool)
     case desktopIconsVisible(Bool)
     case hiddenFiles(Bool)

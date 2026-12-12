@@ -17,11 +17,13 @@ final class SettingsPageTests: XCTestCase {
         availability.airPodsAvailable = false
         let preview = SettingsPreview.make(state: state, availability: availability)
         XCTAssertEqual(preview.viewMode, .list)
-        XCTAssertEqual(preview.visibleOrder, state.displayed(using: availability))
-        XCTAssertEqual(preview.visibleOrder.first, .bluetooth)
+        XCTAssertEqual(preview.visibleOrder, state.favorites + state.panelRuns(using: availability).flatMap(\.ids))
+        XCTAssertEqual(preview.visibleOrder.dropFirst(state.favorites.count).first, .bluetooth)
         XCTAssertFalse(preview.visibleOrder.contains(.wifi))
         XCTAssertFalse(preview.visibleOrder.contains(.airPods))
-        XCTAssertEqual(preview.rows.first?.id, .bluetooth)
+        XCTAssertEqual(preview.groups.first?.id, .favorites)
+        XCTAssertEqual(preview.groups.last?.id, .more)
+        XCTAssertEqual(preview.groups.first { $0.id == .section(.connectivity) }?.rows.first?.id, .bluetooth)
         let wifi = preview.rows.first { $0.id == .wifi }
         XCTAssertEqual(wifi?.visible, false)
         XCTAssertEqual(wifi?.shownInPreview, false)
@@ -56,8 +58,8 @@ final class SettingsPageTests: XCTestCase {
         XCTAssertEqual(expected.first, .bluetooth)
         XCTAssertEqual(TogglePanelModel(defaults: defaults).state.order, expected)
         let preview = SettingsPreview.make(state: model.state, availability: .all)
-        XCTAssertEqual(preview.visibleOrder.first, .bluetooth)
-        XCTAssertEqual(preview.rows.map(\.id), expected)
+        XCTAssertEqual(preview.visibleOrder.dropFirst(model.state.favorites.count).first, .bluetooth)
+        XCTAssertEqual(preview.rows.map(\.id), model.state.favorites + model.state.pinnable + model.state.moreActions)
     }
 
     func testDurationChipTogglesVisibilityAndKeepsTheDefault() {
