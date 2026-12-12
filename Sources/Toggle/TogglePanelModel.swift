@@ -73,19 +73,29 @@ final class TogglePanelModel: ObservableObject {
         state.save(to: defaults)
     }
 
-    func moveUp(_ id: ToggleID) {
-        state = state.moving(id, by: -1)
-        state.save(to: defaults)
+    func pin(_ id: ToggleID, at index: Int? = nil) {
+        commit { $0.pin(id, at: index) }
     }
 
-    func moveDown(_ id: ToggleID) {
-        state = state.moving(id, by: 1)
-        state.save(to: defaults)
+    func unpin(_ id: ToggleID) {
+        commit { $0.favorites.removeAll { $0 == id } }
     }
 
-    func move(_ id: ToggleID, toIndexOf target: ToggleID) {
-        state = state.moving(id, toIndexOf: target)
+    func moveSection(_ section: ToggleSection, by offset: Int) {
+        commit { $0.moveSection(section, by: offset) }
+    }
+
+    func moveRow(_ id: ToggleID, by offset: Int) {
+        guard let target = state.neighbor(of: id, by: offset) else { return }
+        _ = moveRow(id, onto: target)
+    }
+
+    func moveRow(_ id: ToggleID, onto target: ToggleID) -> Bool {
+        var copy = state
+        guard copy.moveRow(id, onto: target) else { return false }
+        state = copy
         state.save(to: defaults)
+        return true
     }
 
     func move(from source: IndexSet, to destination: Int) {

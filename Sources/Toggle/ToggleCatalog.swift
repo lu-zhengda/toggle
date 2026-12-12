@@ -44,6 +44,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case hiddenFiles
     case fileExtensions
     case dockAutohide
+    case presentation
     case screenSaver
     case lockScreen
     case sleepDisplay
@@ -55,7 +56,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     var id: String { rawValue }
 
     static let actionOrder: [ToggleID] = [
-        .screenSaver, .lockScreen, .sleepDisplay, .sleepNow,
+        .presentation, .screenSaver, .lockScreen, .sleepDisplay, .sleepNow,
         .clearClipboard, .ejectAllDisks, .emptyTrash,
     ]
 
@@ -72,12 +73,19 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
         case .darkMode, .nightShift, .trueTone, .mute: .displayAndSound
         case .keepAwake, .lowPowerMode, .doNotDisturb, .stageManager: .focusAndPower
         case .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide: .finderAndDock
-        case .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
+        case .presentation, .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             .actions
         }
     }
 
-    var isMomentary: Bool { section == .actions }
+    var isMomentary: Bool { section == .actions && self != .presentation }
+
+    var inMoreMenu: Bool {
+        switch self {
+        case .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash: true
+        default: false
+        }
+    }
 
     var title: String {
         switch self {
@@ -93,10 +101,11 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
         case .lowPowerMode: "Low Power Mode"
         case .doNotDisturb: "Do Not Disturb"
         case .stageManager: "Stage Manager"
-        case .hideDesktopIcons: "Hide Desktop Icons"
+        case .hideDesktopIcons: "Desktop Icons"
         case .hiddenFiles: "Hidden Files"
         case .fileExtensions: "File Extensions"
         case .dockAutohide: "Dock Auto-hide"
+        case .presentation: "Presentation"
         case .screenSaver: "Screen Saver"
         case .lockScreen: "Lock Screen"
         case .sleepDisplay: "Sleep Display"
@@ -110,7 +119,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     var gridTitle: String {
         switch self {
         case .lowPowerMode: "Low Power"
-        case .hideDesktopIcons: "Desktop Icons"
+        case .presentation: "Present"
         case .fileExtensions: "Extensions"
         default: title
         }
@@ -118,9 +127,9 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
 
     var hasDropdown: Bool {
         switch self {
-        case .airDrop, .airPods, .keepAwake, .mute: true
-        case .wifi, .bluetooth, .darkMode, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb,
-             .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
+        case .airDrop, .airPods, .keepAwake, .mute, .darkMode, .hideDesktopIcons, .hiddenFiles, .presentation: true
+        case .wifi, .bluetooth, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb,
+             .stageManager, .fileExtensions, .dockAutohide,
              .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             false
         }
@@ -161,16 +170,17 @@ struct ToggleAvailability: Equatable, Sendable {
         case .lowPowerMode: lowPowerModeAvailable
         case .wifi, .airDrop, .darkMode, .trueTone, .mute, .keepAwake, .doNotDisturb,
              .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
-             .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
+             .presentation, .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             true
         }
     }
 
     func isEnabled(_ id: ToggleID) -> Bool {
+        guard isDisplayed(id) else { return false }
         switch id {
-        case .wifi: wifiAvailable
-        case .trueTone: trueToneAvailable
-        default: true
+        case .wifi: return wifiAvailable
+        case .trueTone: return trueToneAvailable
+        default: return true
         }
     }
 }
@@ -244,11 +254,15 @@ struct KeepAwakeMenuConfiguration: Equatable, Sendable {
 }
 
 struct TogglePanelState: Equatable, Sendable {
+    static let favoriteLimit = 4
+    static let starterFavorites: [ToggleID] = [.keepAwake, .mute, .airDrop, .hiddenFiles]
+
     var viewMode: PanelViewMode
     var order: [ToggleID]
     var hidden: Set<ToggleID>
     var collapsed: Set<ToggleSection>
     var keepAwakeMenu: KeepAwakeMenuConfiguration
+    var favorites: [ToggleID] = starterFavorites
 
     static let standard = TogglePanelState(
         viewMode: .grid,
@@ -269,14 +283,47 @@ struct TogglePanelState: Equatable, Sendable {
     func sectionRuns(in ids: [ToggleID]) -> [ToggleRun] {
         var runs: [ToggleRun] = []
         for id in ids {
-            if var last = runs.last, last.section == id.section {
-                last.ids.append(id)
-                runs[runs.count - 1] = last
+            if let index = runs.firstIndex(where: { $0.section == id.section }) {
+                runs[index].ids.append(id)
             } else {
                 runs.append(ToggleRun(section: id.section, ids: [id]))
             }
         }
         return runs
+    }
+
+    /// A saved pin keeps its slot when the device goes offline. Only the regular
+    /// sections adapt to changing hardware availability.
+    func panelRuns(using availability: ToggleAvailability) -> [ToggleRun] {
+        catalogRuns.compactMap { run in
+            let ids = run.ids.filter { !favorites.contains($0) && isVisible($0) && availability.isDisplayed($0) }
+            return ids.isEmpty ? nil : ToggleRun(section: run.section, ids: ids)
+        }
+    }
+
+    var catalogRuns: [ToggleRun] { sectionRuns(in: order.filter { !$0.inMoreMenu }) }
+
+    var moreActions: [ToggleID] {
+        order.filter { $0.inMoreMenu && isVisible($0) }
+    }
+
+    var pinnable: [ToggleID] {
+        catalogRuns.flatMap(\.ids).filter { !favorites.contains($0) }
+    }
+
+    mutating func pin(_ id: ToggleID, at index: Int? = nil) {
+        guard !id.inMoreMenu else { return }
+        let slot = index ?? favorites.count
+        guard (0..<Self.favoriteLimit).contains(slot), slot <= favorites.count else { return }
+        if let from = favorites.firstIndex(of: id) {
+            guard slot < favorites.count else { return }
+            favorites.swapAt(from, slot)
+        } else if slot < favorites.count {
+            favorites[slot] = id
+        } else {
+            favorites.append(id)
+        }
+        hidden.remove(id)
     }
 
     func settingVisible(_ id: ToggleID, _ visible: Bool) -> TogglePanelState {
@@ -285,6 +332,7 @@ struct TogglePanelState: Equatable, Sendable {
             copy.hidden.remove(id)
         } else {
             copy.hidden.insert(id)
+            copy.favorites.removeAll { $0 == id }
         }
         return copy
     }
@@ -350,12 +398,14 @@ struct TogglePanelState: Equatable, Sendable {
         var copy = self
         copy.order = ToggleID.defaultOrder
         copy.hidden = []
+        copy.favorites = Self.starterFavorites
         return copy
     }
 
     func save(to defaults: UserDefaults) {
         defaults.set(viewMode.rawValue, forKey: Keys.viewMode)
         defaults.set(order.map(\.rawValue), forKey: Keys.order)
+        defaults.set(favorites.map(\.rawValue), forKey: Keys.favorites)
         defaults.set(hidden.map(\.rawValue).sorted(), forKey: Keys.hidden)
         defaults.set(collapsed.map(\.rawValue).sorted(), forKey: Keys.collapsed)
         defaults.set(true, forKey: Keys.collapsedStored)
@@ -389,12 +439,24 @@ struct TogglePanelState: Equatable, Sendable {
         }
         var menu = KeepAwakeMenuConfiguration(enabled: enabled, defaultMinutes: storedDefault)
         menu.enabled.insert(storedDefault)
+        let favorites: [ToggleID]
+        if let raw = defaults.stringArray(forKey: Keys.favorites) {
+            var seen = Set<ToggleID>()
+            favorites = Array(raw.compactMap(ToggleID.init(rawValue:)).filter {
+                !$0.inMoreMenu && !hidden.contains($0) && seen.insert($0).inserted
+            }.prefix(favoriteLimit))
+        } else {
+            let legacyOrder = ToggleID.defaultOrder.filter { $0 != .presentation }
+            let customized = !hidden.isEmpty || order.filter { $0 != .presentation } != legacyOrder
+            favorites = customized ? [] : starterFavorites
+        }
         return TogglePanelState(
             viewMode: viewMode,
             order: order,
             hidden: hidden,
             collapsed: collapsed,
-            keepAwakeMenu: menu
+            keepAwakeMenu: menu,
+            favorites: favorites
         )
     }
 
@@ -406,7 +468,11 @@ struct TogglePanelState: Equatable, Sendable {
             order.append(id)
         }
         for id in ToggleID.defaultOrder where seen.insert(id).inserted {
-            order.append(id)
+            if id == .presentation, let index = order.firstIndex(of: .screenSaver) {
+                order.insert(id, at: index)
+            } else {
+                order.append(id)
+            }
         }
         return order
     }
@@ -422,6 +488,7 @@ struct TogglePanelState: Equatable, Sendable {
     private enum Keys {
         static let viewMode = "panelViewMode"
         static let order = "toggleOrder"
+        static let favorites = "favoriteToggles"
         static let hidden = "toggleHidden"
         static let collapsed = "collapsedToggleSections"
         static let collapsedStored = "collapsedToggleSectionsStored"

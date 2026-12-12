@@ -6,9 +6,9 @@ final class PanelModelTests: XCTestCase {
         XCTAssertEqual(ToggleSection.actions.title, "Actions")
         XCTAssertEqual(
             ToggleID.actionOrder,
-            [.screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash]
+            [.presentation, .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash]
         )
-        XCTAssertEqual(Array(ToggleID.defaultOrder.suffix(7)), ToggleID.actionOrder)
+        XCTAssertEqual(Array(ToggleID.defaultOrder.suffix(ToggleID.actionOrder.count)), ToggleID.actionOrder)
         XCTAssertTrue(ToggleID.screenSaver.isMomentary)
         XCTAssertFalse(ToggleID.wifi.isMomentary)
         XCTAssertFalse(ToggleID.emptyTrash.hasDropdown)
@@ -24,13 +24,14 @@ final class PanelModelTests: XCTestCase {
         let loaded = TogglePanelState.load(from: defaults)
         XCTAssertEqual(loaded.order.first, .emptyTrash)
         XCTAssertTrue(loaded.hidden.contains(.clearClipboard))
-        XCTAssertEqual(loaded.sectionRuns(in: loaded.displayed(using: .all)).last?.section, .actions)
+        XCTAssertEqual(loaded.moreActions.first, .emptyTrash)
+        XCTAssertEqual(loaded.panelRuns(using: .all).last?.section, .actions)
     }
 
     func testSavedOrderWithoutActionsGainsThemAtTheEnd() {
         let order = TogglePanelState.sanitizedOrder(["mute", "wifi"])
         XCTAssertEqual(Array(order.prefix(2)), [.mute, .wifi])
-        XCTAssertEqual(Array(order.suffix(7)), ToggleID.actionOrder)
+        XCTAssertEqual(Array(order.suffix(ToggleID.actionOrder.count)), ToggleID.actionOrder)
     }
 
     func testDefaultOrderCoversEveryToggleOnce() {
@@ -146,13 +147,13 @@ final class PanelModelTests: XCTestCase {
         XCTAssertEqual(runs.last?.ids, ToggleID.actionOrder)
     }
 
-    func testInterleavedOrderSplitsSectionRuns() {
+    func testInterleavedOrderKeepsOneHeaderPerSection() {
         var state = TogglePanelState.standard
         state.order = [.darkMode, .wifi, .nightShift]
         let runs = state.sectionRuns(in: state.displayed(using: .all))
         XCTAssertEqual(
             runs.map(\.section),
-            [.displayAndSound, .connectivity, .displayAndSound]
+            [.displayAndSound, .connectivity]
         )
     }
 
@@ -173,12 +174,8 @@ final class PanelModelTests: XCTestCase {
         XCTAssertEqual(options.first { $0.isSelected }?.id, "Everyone")
         XCTAssertEqual(AirDropMenu.toggledMode(current: "Off"), "Contacts Only")
         XCTAssertEqual(AirDropMenu.toggledMode(current: "Everyone"), "Off")
-        XCTAssertEqual(AirDropMenu.toggledMode(current: "Off", restored: "Everyone"), "Everyone")
-        XCTAssertEqual(AirDropMenu.toggledMode(current: "Off", restored: "Off"), "Contacts Only")
-        XCTAssertEqual(AirDropMenu.toggledMode(current: "Off", restored: "Nope"), "Contacts Only")
-        XCTAssertEqual(AirDropMenu.rememberedOnMode(stored: "Everyone", observed: "Off"), "Everyone")
-        XCTAssertEqual(AirDropMenu.rememberedOnMode(stored: nil, observed: "Contacts Only"), "Contacts Only")
-        XCTAssertEqual(AirDropMenu.rememberedOnMode(stored: "Nope", observed: "Off"), "Contacts Only")
+        let disabled = AirDropMenu.toggledMode(current: "Everyone")
+        XCTAssertEqual(AirDropMenu.toggledMode(current: disabled), "Contacts Only")
         XCTAssertTrue(AirDropMenu.isOn("Contacts Only"))
         XCTAssertFalse(AirDropMenu.isOn("Off"))
     }

@@ -6,14 +6,15 @@ struct GridPanel: View {
     @ObservedObject var panel: TogglePanelModel
     var runs: [ToggleRun]
     var isInteractive: Bool
-    var blocked: Bool
     var a11yFocus: AccessibilityFocusState<PanelTarget?>.Binding
     var frameStore: PanelFrameStore? = nil
 
-    @Environment(\.colorSchemeContrast) private var contrast
+    var focused: PanelTarget?
+    var onActivate: (ToggleID) -> Void = { _ in }
+    var onOpen: (ToggleID) -> Void = { _ in }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 2) {
             ForEach(Array(runs.enumerated()), id: \.element.id) { index, run in
                 sectionCard(run, index: index, occurrence: occurrence(at: index))
             }
@@ -27,13 +28,13 @@ struct GridPanel: View {
 
     private func sectionCard(_ run: ToggleRun, index: Int, occurrence: Int) -> some View {
         let collapsed = panel.state.collapsed.contains(run.section)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 2) {
             sectionHeader(run, collapsed: collapsed, occurrence: occurrence)
             if !collapsed {
                 LazyVGrid(
                     columns: Array(
                         repeating: GridItem(.flexible(), spacing: GridTileLabel.columnSpacing),
-                        count: GridTileLabel.columns
+                        count: min(run.ids.count, GridTileLabel.columns)
                     ),
                     spacing: 4
                 ) {
@@ -43,8 +44,7 @@ struct GridPanel: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.horizontal, GridTileLabel.cardHorizontalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .reportPanelFrame(PanelFrameID.card(index), to: frameStore)
     }
@@ -96,6 +96,7 @@ struct GridPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(FlatHeaderStyle())
+        .panelFocus(focused == .section(run.section, occurrence))
         .modifier(PanelHoverTrack(target: target, panel: panel))
         .accessibilityIdentifier("section-header-\(run.section.rawValue)-\(occurrence)")
         .accessibilityLabel(run.section.title)
@@ -107,73 +108,13 @@ struct GridPanel: View {
     }
 
     private func tile(_ id: ToggleID) -> some View {
-        let on = ToggleActions.isOn(id, controller: controller) == true
-        let enabled = controller.toggleAvailability.isEnabled(id)
-        let lit = on && !id.isMomentary
-        let target = PanelHoverTarget.tile(id)
-        return VStack(spacing: 0) {
-            tileButton(id, on: on, enabled: enabled, lit: lit, target: target)
-        }
-        .reportPanelFrame(PanelFrameID.cell(id), to: frameStore)
-    }
-
-    private func tileButton(
-        _ id: ToggleID,
-        on: Bool,
-        enabled: Bool,
-        lit: Bool,
-        target: PanelHoverTarget
-    ) -> some View {
-        Button {
-            guard isInteractive, enabled, !blocked else { return }
-            ToggleActions.trigger(id, controller: controller)
-        } label: {
-            VStack(spacing: 4) {
-                ToggleGlyph(symbol: id.symbol(isOn: lit), size: 14)
-                    .foregroundStyle(lit ? Color.white : Color.primary)
-                    .frame(width: 38, height: 38)
-                    .background {
-                        Circle().fill(
-                            lit
-                                ? AnyShapeStyle(id.activeTint.gradient)
-                                : AnyShapeStyle(Color.primary.opacity(IconPlate.offOpacity))
-                        )
-                    }
-                    .compositingGroup()
-                    .reportPanelFrame(PanelFrameID.plate(id), to: frameStore)
-                    .overlay {
-                        if contrast == .increased {
-                            Circle().strokeBorder(
-                                lit ? id.activeTint : Color.primary.opacity(0.55),
-                                lineWidth: lit ? 2 : 1
-                            )
-                        }
-                    }
-                    .accessibilityHidden(true)
-                Text(GridTileLabel.display(id.gridTitle))
-                    .font(.caption2.weight(lit ? .semibold : .regular))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(GridTileLabel.lineLimit)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, minHeight: GridTileLabel.rowHeight, alignment: .center)
-                    .reportPanelFrame(PanelFrameID.label(id), to: frameStore)
-                    .padding(.horizontal, GridTileLabel.horizontalPadding)
-                    .foregroundStyle(.primary)
-            }
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(TileHighlightStyle(hovered: panel.hovered == target))
-        .modifier(PanelHoverTrack(target: target, panel: panel))
-        .disabled(isInteractive && (blocked || !enabled))
-        .opacity(enabled ? 1 : 0.4)
-        .accessibilityLabel(id.title)
-        .accessibilityValue(ToggleActions.accessibilityValue(id, controller: controller))
-        .accessibilityHint(ToggleActions.accessibilityHint(id))
-        .accessibilityAddTraits(lit ? .isSelected : [])
-        .id(PanelScrollTarget.row(id))
-        .accessibilityFocused(a11yFocus, equals: .tile(id))
-        .focusEffectDisabled()
+        GridTile(
+            id: id, controller: controller, panel: panel,
+            isInteractive: isInteractive,
+            a11yFocus: a11yFocus, frameStore: frameStore,
+            focused: focused == .tile(id),
+            onActivate: onActivate, onOpen: onOpen
+        )
     }
 }
 

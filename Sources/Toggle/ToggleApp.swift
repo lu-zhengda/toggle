@@ -2,38 +2,103 @@ import SwiftUI
 
 @main
 struct ToggleApp: App {
-    @StateObject private var controller = SystemController()
-    @StateObject private var panel = TogglePanelModel()
+    @NSApplicationDelegateAdaptor(ToggleDelegate.self) private var delegate
 
     var body: some Scene {
         MenuBarExtra {
             ContentView(
-                controller: controller,
-                panel: panel,
-                openSettings: {
-                    SettingsWindowPresenter.shared.show(controller: controller, panel: panel)
-                }
+                controller: delegate.controller,
+                panel: delegate.panel,
+                openSettings: delegate.openSettings
             )
         } label: {
-            menuBarImage
-                .accessibilityLabel(menuBarAccessibilityLabel)
+            MenuBarLabel(controller: delegate.controller)
         }
         .menuBarExtraStyle(.window)
     }
+}
 
-    private var menuBarImage: Image {
+@MainActor
+final class ToggleDelegate: NSObject, NSApplicationDelegate {
+    let controller = SystemController()
+    let panel = TogglePanelModel()
+    private var keyboardPanel: KeyboardPanel?
+    private var recovery: Task<Void, Never>?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        recovery = Task { [controller] in await controller.recoverSessions() }
+        ShortcutRegistration.shared.start { [weak self] in self?.toggleKeyboardPanel() }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(clockChanged), name: NSWorkspace.didWakeNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(clockChanged), name: .NSSystemClockDidChange, object: nil
+        )
+    }
+
+    @objc private func clockChanged() {
+        guard !controller.temporary.isEmpty else { return }
+        Task { [controller] in await controller.checkSessionDeadlines(now: Date()) }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard controller.hasPendingSessions else { return .terminateNow }
+        Task {
+            await recovery?.value
+            await controller.finishSessions()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        ShortcutRegistration.shared.stop()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func openSettings() {
+        keyboardPanel?.orderOut(nil)
+        SettingsWindowPresenter.shared.show(controller: controller, panel: panel)
+    }
+
+    func toggleKeyboardPanel() {
+        if let visible = PanelOpenNotifier.Notifier.visibleWindow, visible.isVisible {
+            visible.orderOut(nil)
+            return
+        }
+        if let keyboardPanel, keyboardPanel.isVisible {
+            keyboardPanel.orderOut(nil)
+            return
+        }
+        let window = KeyboardPanel(
+            controller: controller, panel: panel,
+            openSettings: { [weak self] in self?.openSettings() }
+        )
+        keyboardPanel = window
+        window.present()
+    }
+}
+
+private struct MenuBarLabel: View {
+    @ObservedObject var controller: SystemController
+
+    var body: some View {
+        image.accessibilityLabel(label)
+    }
+
+    private var image: Image {
         if controller.feedback?.isError == true { return Image(systemName: "exclamationmark.triangle.fill") }
+        if controller.temporary[.presentation]?.needsRetry == false { return Image(systemName: "rectangle.on.rectangle") }
         if controller.keepAwake { return Image(systemName: "cup.and.saucer.fill") }
         return Image(nsImage: ToggleMark.menuBarImage)
     }
 
-    private var menuBarAccessibilityLabel: String {
-        if controller.feedback?.isError == true {
-            return controller.keepAwake
-                ? "Toggle, action failed; Keep Awake is on"
-                : "Toggle, action failed"
-        }
-        if controller.keepAwake { return "Toggle, Keep Awake is on" }
-        return "Toggle"
+    private var label: String {
+        var parts = ["Toggle"]
+        if controller.feedback?.isError == true { parts.append("Action failed") }
+        if controller.temporary[.presentation]?.needsRetry == false { parts.append("Presenting") }
+        if controller.keepAwake { parts.append("Keep Awake is on") }
+        return parts.joined(separator: ", ")
     }
 }

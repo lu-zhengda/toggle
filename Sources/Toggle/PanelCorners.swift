@@ -169,6 +169,7 @@ struct PanelOpenNotifier: NSViewRepresentable {
     }
 
     final class Notifier: NSView {
+        static weak var visibleWindow: NSWindow?
         var onOpen: @MainActor () -> Void
         var onClose: @MainActor () -> Void
         var onResignKey: @MainActor () -> Void
@@ -209,7 +210,8 @@ struct PanelOpenNotifier: NSViewRepresentable {
         }
 
         @objc private func windowBecameKey() {
-            MainActor.assumeIsolated { onOpen() }
+            Self.visibleWindow = window
+            onOpen()
         }
 
         @objc private func windowResignedKey() {

@@ -105,33 +105,6 @@ enum PanelScrollTarget {
     }
 }
 
-struct DeferredPick: Equatable, Sendable {
-    var id: ToggleID
-    var optionID: String
-}
-
-enum PickQueue {
-    /// Keeps every choice, in order, until the controller can accept the first one.
-    static func enqueue(
-        _ pick: DeferredPick,
-        onto pending: [DeferredPick],
-        acceptsActions: Bool
-    ) -> [DeferredPick] {
-        if acceptsActions, pending.isEmpty { return [] }
-        return pending + [pick]
-    }
-}
-
-enum PanelInteractivity {
-    static func controlsBlocked(busyCount: Int) -> Bool {
-        busyCount > 0
-    }
-
-    static func acceptsActions(busyCount: Int) -> Bool {
-        busyCount == 0
-    }
-}
-
 enum RowSwitch {
     /// A quiet refresh leaves the switch usable. Another in-flight action, or an
     /// unavailable toggle, disables the live control. A preview does not gray it.
@@ -150,8 +123,36 @@ enum PanelChrome {
 }
 
 enum ActionGate {
-    static func accepts(busyCount: Int) -> Bool {
-        PanelInteractivity.acceptsActions(busyCount: busyCount)
+    /// Only serialize edits that could invalidate one another's reads or
+    /// restart a service another edit is using.
+    static func accepts(_ key: String, while busy: Set<String>) -> Bool {
+        guard !busy.isEmpty else { return true }
+        return !busy.contains { resource(for: $0) == resource(for: key) }
+    }
+
+    private static func resource(for key: String) -> String {
+        switch key {
+        case "audio", "mute", "airPods", "bluetooth": "sound"
+        case "desktopIcons", "hiddenFiles", "fileExtensions", "presentation", "eject", "emptyTrash": "finder"
+        case "wifi", "airDrop": "sharing"
+        default: key
+        }
+    }
+}
+
+extension ToggleID {
+    var actionKey: String {
+        switch self {
+        case .hideDesktopIcons: "desktopIcons"
+        case .lowPowerMode: "lowPower"
+        case .dockAutohide: "dock"
+        case .ejectAllDisks: "eject"
+        default: rawValue
+        }
+    }
+
+    static func control(for key: String) -> ToggleID? {
+        key == "audio" ? .mute : allCases.first { $0.actionKey == key }
     }
 }
 
@@ -175,9 +176,9 @@ enum GridTileLabel {
     static let horizontalPadding: CGFloat = 3
     static let rowHeight: CGFloat = 28
     static let columns = 4
-    static let defaultPanelWidth: CGFloat = 340
+    static let defaultPanelWidth: CGFloat = 356
     static let panelContentPadding: CGFloat = 12
-    static let cardHorizontalPadding: CGFloat = 10
+    static let cardHorizontalPadding: CGFloat = 4
     private static let nonBreakingHyphen = "\u{2011}"
 
     static func display(_ title: String) -> String {

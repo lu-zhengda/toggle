@@ -80,17 +80,10 @@ final class RefreshIndependenceTests: XCTestCase {
         XCTAssertTrue(controller.darkMode)
         XCTAssertFalse(controller.bluetooth)
         XCTAssertFalse(controller.isRefreshing)
-        XCTAssertTrue(ActionGate.accepts(busyCount: controller.busyActions.count))
-        XCTAssertFalse(PanelInteractivity.controlsBlocked(busyCount: controller.busyActions.count))
+        XCTAssertTrue(controller.canPerform(.keepAwake))
         XCTAssertNil(PanelChrome.refreshCaption)
 
         let option = DropdownOption(id: "60", title: "1 hour", isSelected: false)
-        let queued = PickQueue.enqueue(
-            DeferredPick(id: .keepAwake, optionID: option.id),
-            onto: [],
-            acceptsActions: ActionGate.accepts(busyCount: controller.busyActions.count)
-        )
-        XCTAssertTrue(queued.isEmpty)
         ToggleActions.apply(option, for: .keepAwake, controller: controller)
         XCTAssertTrue(controller.keepAwake)
         XCTAssertEqual(controller.keepAwakeChosenMinutes, 60)

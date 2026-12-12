@@ -14,7 +14,7 @@ struct SettingsView: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 1040, minHeight: 720)
+        .frame(minWidth: 930, minHeight: 560)
         .onAppear {
             Task { @MainActor in
                 await Task.yield()
@@ -46,7 +46,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 16)
-        .frame(width: 200)
+        .frame(width: 158)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.primary.opacity(0.04))
     }
@@ -97,22 +97,32 @@ struct SettingsView: View {
     }
 
     private var togglesPage: some View {
-        HStack(alignment: .top, spacing: 24) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("Layout").font(.headline)
+                    Spacer()
                     viewModePicker
                     layoutMenu
-                    Spacer(minLength: 0)
                 }
+                .frame(height: 28)
                 ScrollView {
-                    orderCard
+                    VStack(spacing: 12) {
+                        ForEach(preview.groups) { group in
+                            settingsGroup(group)
+                        }
+                    }
+                    .padding(.trailing, 4)
                 }
-                .scrollIndicators(.hidden)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            previewPane
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Preview").font(.headline).frame(height: 28)
+                previewPane
+            }
+            .frame(width: ContentView.width)
         }
-        .padding(24)
+        .padding(20)
     }
 
     private var viewModePicker: some View {
@@ -122,13 +132,12 @@ struct SettingsView: View {
                     mode == .grid ? "Grid" : "List",
                     systemImage: mode == .grid ? "square.grid.2x2" : "list.bullet"
                 )
-                .labelStyle(.iconOnly)
                 .tag(mode)
             }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(width: 120)
+        .frame(width: 140)
         .accessibilityLabel("Default view")
     }
 
@@ -136,81 +145,138 @@ struct SettingsView: View {
         Menu {
             Button("Move Up") { moveSelected(by: -1) }
                 .keyboardShortcut(.upArrow, modifiers: [.option, .command])
-                .disabled(selectedID == nil)
+                .disabled(!canMoveSelection(-1))
             Button("Move Down") { moveSelected(by: 1) }
                 .keyboardShortcut(.downArrow, modifiers: [.option, .command])
-                .disabled(selectedID == nil)
+                .disabled(!canMoveSelection(1))
             Divider()
-            Button("Restore Default") { panel.restoreOrderAndVisibility() }
+            Button("Restore Default Layout") { panel.restoreOrderAndVisibility() }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .medium))
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 15, weight: .medium))
                 .frame(width: 28, height: 28)
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("Layout")
+        .modifier(OptionHelp(title: "Layout Options"))
+    }
+
+    private func canMoveSelection(_ delta: Int) -> Bool {
+        selectedID.flatMap { panel.state.neighbor(of: $0, by: delta) } != nil
     }
 
     private func moveSelected(by delta: Int) {
         guard let selectedID else { return }
-        if delta < 0 {
-            panel.moveUp(selectedID)
-        } else {
-            panel.moveDown(selectedID)
-        }
-    }
-
-    private var orderCard: some View {
-        VStack(spacing: 0) {
-            ForEach(preview.rows) { row in
-                orderRow(row)
-                if row.id != preview.rows.last?.id {
-                    hairline
-                }
-            }
-        }
-        .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        }
+        panel.moveRow(selectedID, by: delta)
     }
 
     private var preview: SettingsPreviewState {
         SettingsPreview.make(state: panel.state, availability: controller.toggleAvailability)
     }
 
-    private func orderRow(_ row: SettingsOrderRow) -> some View {
-        let id = row.id
-        let visible = row.visible
-        let available = controller.toggleAvailability.isDisplayed(id)
-        return HStack(spacing: 10) {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            ZStack {
-                Circle().fill(Color.gray.opacity(0.35))
-                if visible {
-                    Circle().fill(id.activeTint)
+    private func settingsGroup(_ group: SettingsGroup) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Text(group.id.title).font(.callout.weight(.semibold))
+                if group.id == .favorites {
+                    Text("\(group.rows.count) of \(TogglePanelState.favoriteLimit)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if case .section(let section) = group.id {
+                    if panel.viewMode == .grid {
+                        let collapsed = panel.state.collapsed.contains(section)
+                        Button {
+                            panel.toggleCollapsed(section)
+                        } label: {
+                            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .modifier(OptionHelp(title: "\(collapsed ? "Expand" : "Collapse") \(section.title) in Grid"))
+                    }
+                    sectionMove(section, offset: -1)
+                    sectionMove(section, offset: 1)
                 }
             }
-            .frame(width: 22, height: 22)
-            .overlay {
-                ToggleGlyph(symbol: id.symbol(isOn: false), size: 11)
-                    .foregroundStyle(.white)
+            .frame(height: 24)
+            .padding(.horizontal, 6)
+            .buttonStyle(.plain)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            card {
+                ForEach(group.rows) { row in
+                    orderRow(row)
+                    if row.id != group.rows.last?.id { hairline }
+                }
+                if group.id == .favorites, group.rows.count < TogglePanelState.favoriteLimit {
+                    Menu {
+                        ForEach(panel.state.pinnable) { id in
+                            Button(id.title) { panel.pin(id) }
+                        }
+                    } label: {
+                        Label("Add Favorite", systemImage: "plus.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .contentShape(Rectangle())
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let raw = items.first, let id = ToggleID(rawValue: raw),
+                              panel.state.pinnable.contains(id) else { return false }
+                        panel.pin(id)
+                        return true
+                    }
+                }
             }
-            .accessibilityHidden(true)
+        }
+    }
+
+    private func sectionMove(_ section: ToggleSection, offset: Int) -> some View {
+        let sections = panel.state.editableSections
+        let index = sections.firstIndex(of: section) ?? 0
+        return Button {
+            panel.moveSection(section, by: offset)
+        } label: {
+            Image(systemName: offset < 0 ? "arrow.up" : "arrow.down")
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .modifier(OptionHelp(title: "Move \(section.title) \(offset < 0 ? "Up" : "Down")"))
+        .disabled(!sections.indices.contains(index + offset))
+    }
+
+    private func orderRow(_ row: SettingsOrderRow) -> some View {
+        let id = row.id
+        let available = controller.toggleAvailability.isEnabled(id)
+        let visible = row.visible
+        return HStack(spacing: 8) {
+            if let index = panel.state.favorites.firstIndex(of: id) {
+                Text("\(index + 1)").font(.caption.monospacedDigit().weight(.medium))
+                    .frame(width: 14).foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11))
+                    .frame(width: 14)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            ToggleGlyph(symbol: id.symbol(isOn: false), size: 11)
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(visible && available ? id.activeTint : .gray, in: Circle())
+                .accessibilityHidden(true)
             Text(id.title)
                 .font(.system(size: 13))
                 .lineLimit(1)
-            if id.hasDropdown {
-                Image(systemName: ChevronMark.symbol)
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                .foregroundStyle(visible ? Color.primary : Color.secondary)
+            Spacer(minLength: 0)
+            if !available {
+                Text("Unavailable").foregroundStyle(.secondary).font(.caption2).lineLimit(1)
             }
-            Spacer(minLength: 4)
+            if !id.inMoreMenu { PinButton(panel: panel, id: id) }
             Button {
                 panel.setVisible(id, !visible)
             } label: {
@@ -218,30 +284,35 @@ struct SettingsView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(visible ? Color.accentColor : Color.secondary)
                     .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(visible ? "Hide \(id.title)" : "Show \(id.title)")
+            .buttonStyle(.plain)
+            .modifier(OptionHelp(title: visible ? "Hide \(id.title)" : "Show \(id.title)"))
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(minHeight: 36)
-        .opacity(visible && available ? 1 : 0.45)
         .background(selectedID == id ? Color.accentColor.opacity(0.12) : Color.clear)
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { selectedID = id })
         .draggable(id.rawValue)
         .dropDestination(for: String.self) { items, _ in
-            guard let raw = items.first, let source = ToggleID(rawValue: raw) else { return false }
-            panel.move(source, toIndexOf: id)
+            guard let raw = items.first, let source = ToggleID(rawValue: raw),
+                  panel.moveRow(source, onto: id) else { return false }
             selectedID = source
             return true
         }
         .contextMenu {
-            Button("Move Up") { panel.moveUp(id) }
-            Button("Move Down") { panel.moveDown(id) }
-            Button("Restore Default") { panel.restoreOrderAndVisibility() }
+            if !id.inMoreMenu {
+                FavoriteCommands(panel: panel, id: id)
+                Divider()
+            }
+            Button("Move Up") { panel.moveRow(id, by: -1) }
+                .disabled(panel.state.neighbor(of: id, by: -1) == nil)
+            Button("Move Down") { panel.moveRow(id, by: 1) }
+                .disabled(panel.state.neighbor(of: id, by: 1) == nil)
         }
-        .accessibilityAction(named: "Move up") { panel.moveUp(id) }
-        .accessibilityAction(named: "Move down") { panel.moveDown(id) }
+        .accessibilityAction(named: "Move up") { panel.moveRow(id, by: -1) }
+        .accessibilityAction(named: "Move down") { panel.moveRow(id, by: 1) }
     }
 
     private var previewPane: some View {
@@ -252,19 +323,26 @@ struct SettingsView: View {
                 Color.clear
             }
         }
-        .frame(width: 280, height: 560)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var generalPage: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("General").font(.headline)
                 card {
                     launchRow
                     hairline
+                    labeledRow(symbol: "keyboard", title: "Open Toggle") {
+                        ShortcutRecorder(registration: .shared)
+                    }
+                }
+                Text("Permissions").font(.headline)
+                card {
                     permissionRow(
                         symbol: "accessibility",
                         title: "Accessibility",
+                        controls: "Do Not Disturb",
                         value: controller.accessibilityGranted ? "Granted" : "Needed",
                         granted: controller.accessibilityGranted,
                         action: controller.openAccessibilitySettings
@@ -273,6 +351,7 @@ struct SettingsView: View {
                     permissionRow(
                         symbol: "gearshape.2",
                         title: "Automation",
+                        controls: "Dark Mode, Mute, Finder",
                         value: controller.automationAccess.title,
                         granted: controller.automationAccess == .allowed,
                         action: controller.openAutomationSettings
@@ -285,21 +364,24 @@ struct SettingsView: View {
                         }
                     }
                 }
+                Text("Keep Awake").font(.headline)
                 card {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "cup.and.saucer.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.brown)
-                                .frame(width: 20)
-                            Text("Keep Awake")
-                                .font(.system(size: 13, weight: .semibold))
+                    labeledRow(symbol: "timer", title: "Default duration") {
+                        Picker("Default duration", selection: Binding(
+                            get: { panel.state.keepAwakeMenu.defaultMinutes },
+                            set: { applyChip(.makeDefault, minutes: $0) }
+                        )) {
+                            ForEach(KeepAwakeDuration.allCases) { duration in
+                                Text(duration.title).tag(duration.rawValue)
+                            }
                         }
+                        .labelsHidden()
+                        .frame(width: 154)
+                    }
+                    hairline
+                    labeledRow(symbol: "list.bullet", title: "Timer menu") {
                         durationChips
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     hairline
                     labeledRow(symbol: "moon.zzz", title: "Prevent") {
                         Picker("Prevent", selection: $controller.keepAwakeMode) {
@@ -313,6 +395,7 @@ struct SettingsView: View {
                         .accessibilityLabel("Prevent")
                     }
                 }
+                Text("About").font(.headline)
                 card {
                     labeledRow(symbol: "info.circle", title: "Version") {
                         Text(controller.appVersionLabel)
@@ -343,7 +426,6 @@ struct SettingsView: View {
             .frame(maxWidth: 720, alignment: .leading)
             .padding(24)
         }
-        .scrollIndicators(.hidden)
     }
 
     private var launchRow: some View {
@@ -368,16 +450,21 @@ struct SettingsView: View {
     private func permissionRow(
         symbol: String,
         title: String,
+        controls: String,
         value: String,
         granted: Bool,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             labeledRow(symbol: symbol, title: title) {
+                Text(controls).font(.callout).foregroundStyle(.secondary)
                 statusPill(value, tint: granted ? .green : .orange)
+                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.plain)
+        .help("Open \(title) Settings for \(controls)")
+        .accessibilityHint("Open \(title) Settings for \(controls)")
     }
 
     private var durationChips: some View {
@@ -385,7 +472,6 @@ struct SettingsView: View {
             ForEach(KeepAwakeDuration.allCases) { duration in
                 durationChip(duration)
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -423,12 +509,13 @@ struct SettingsView: View {
             .foregroundStyle(shown ? Color.accentColor : Color.secondary)
         }
         .buttonStyle(.plain)
+        .help(isDefault ? "Default duration" : "\(shown ? "Hide" : "Show") \(duration.title) in Timer menu")
         .contextMenu {
             Button("Default") {
                 applyChip(.makeDefault, minutes: minutes)
             }
         }
-        .accessibilityLabel(KeepAwakePresentation.chipTitle(duration))
+        .accessibilityLabel(duration.title)
         .accessibilityValue(isDefault ? "Default" : (shown ? "Shown" : "Hidden"))
     }
 
@@ -490,7 +577,6 @@ struct SettingsView: View {
         if controller.defaultKeepAwakeMinutes != minutes {
             controller.defaultKeepAwakeMinutes = minutes
         }
-        if selectedID == nil { selectedID = panel.state.order.first }
     }
 
     private func statusPill(_ title: String, tint: Color) -> some View {
@@ -507,7 +593,7 @@ struct SettingsPanelPreview: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
     var frameStore: PanelFrameStore? = nil
-    @State private var natural = CGSize(width: 340, height: 640)
+    @State private var natural = PreviewSizeKey.defaultValue
 
     var body: some View {
         GeometryReader { geo in
@@ -531,7 +617,7 @@ struct SettingsPanelPreview: View {
                     height: natural.height * scale,
                     alignment: .topLeading
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .onPreferenceChange(PreviewSizeKey.self) { size in
             guard size.width > 1, size.height > 1 else { return }
@@ -545,7 +631,7 @@ struct SettingsPanelPreview: View {
 }
 
 private struct PreviewSizeKey: PreferenceKey {
-    static let defaultValue = CGSize(width: 340, height: 640)
+    static let defaultValue = CGSize(width: GridTileLabel.defaultPanelWidth, height: 592)
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         let next = nextValue()
         if next.width > 1, next.height > 1 {
