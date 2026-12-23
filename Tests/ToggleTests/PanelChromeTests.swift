@@ -297,6 +297,41 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertTrue(row.allSatisfy { abs($0.minY - row[0].minY) < 1 })
     }
 
+    func testMicMuteAndActiveFocusRenderTintedPlatesInLightAndDark() throws {
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let controller = SystemController()
+            controller.refreshTargeted([
+                RefreshProbe(key: "audioInput") {
+                    .audioInput(
+                        devices: [AudioDevice(id: 42, name: "Desk Mic")],
+                        current: 42,
+                        muteSupported: true
+                    )
+                },
+                RefreshProbe(key: "micMute") { .micMuted(true) },
+                RefreshProbe(key: "doNotDisturb") {
+                    .focus(FocusStatus(isActive: true, modeIdentifier: "com.apple.sleep.sleep-mode", modeName: "Sleep"))
+                },
+            ])
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            XCTAssertTrue(controller.micMuteAvailable)
+            XCTAssertTrue(controller.micMuted)
+            XCTAssertEqual(controller.doNotDisturbActive, true)
+
+            let shot = try render(controller, mode: .grid, scheme: scheme, hovered: nil)
+            let micPlate = try XCTUnwrap(shot.frames[PanelFrameID.plate(.micMute)], "\(scheme) micMute plate")
+            let micSample = try XCTUnwrap(shot.color(at: CGPoint(x: micPlate.midX, y: micPlate.minY + 4)))
+            let micParts = try XCTUnwrap(components(micSample))
+            XCTAssertGreaterThan(micParts[0] - micParts[1], 0.25, "\(scheme) micMute should tint red")
+            XCTAssertGreaterThan(micParts[0] - micParts[2], 0.25, "\(scheme) micMute should tint red")
+
+            let focusPlate = try XCTUnwrap(shot.frames[PanelFrameID.plate(.doNotDisturb)], "\(scheme) focus plate")
+            let focusSample = try XCTUnwrap(shot.color(at: CGPoint(x: focusPlate.midX, y: focusPlate.minY + 4)))
+            let focusParts = try XCTUnwrap(components(focusSample))
+            XCTAssertGreaterThan(focusParts[2] - focusParts[1], 0.15, "\(scheme) active Focus should tint indigo")
+        }
+    }
+
     func testHoverPlateIsAFaintFlatFill() throws {
         XCTAssertGreaterThanOrEqual(HoverPlateMetrics.opacity, 0.06)
         XCTAssertLessThanOrEqual(HoverPlateMetrics.opacity, 0.10)

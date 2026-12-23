@@ -1,0 +1,88 @@
+import Foundation
+
+struct FocusStatus: Equatable, Sendable {
+    let isActive: Bool
+    let modeIdentifier: String?
+    let modeName: String?
+
+    /// Live subtitle for the Do Not Disturb tile: omit the default mode name
+    /// so the tile does not repeat its own title.
+    var subtitle: String? {
+        guard isActive, let modeName, !modeName.isEmpty else { return nil }
+        if modeName.caseInsensitiveCompare("Do Not Disturb") == .orderedSame {
+            return nil
+        }
+        return modeName
+    }
+}
+
+/// Parses macOS Focus database files (`Assertions.json` and `ModeConfigurations.json`)
+/// to report live Focus / Do Not Disturb state without requiring Accessibility.
+enum FocusModeParser {
+    static let defaultModeID = "com.apple.donotdisturb.mode.default"
+
+    static func parse(assertionsData: Data, modesData: Data?) -> FocusStatus? {
+        guard let root = try? JSONSerialization.jsonObject(with: assertionsData) as? [String: Any],
+              let entries = root["data"] as? [[String: Any]] else {
+            return nil
+        }
+        let modeNames = modesData.flatMap(parseModeNames) ?? [:]
+        for entry in entries {
+            guard let records = entry["storeAssertionRecords"] as? [[String: Any]],
+                  !records.isEmpty else { continue }
+            for record in records {
+                guard let details = record["assertionDetails"] as? [String: Any],
+                      let identifier = details["assertionDetailsModeIdentifier"] as? String,
+                      !identifier.isEmpty else { continue }
+                let resolvedName = modeNames[identifier] ?? fallbackName(for: identifier)
+                return FocusStatus(isActive: true, modeIdentifier: identifier, modeName: resolvedName)
+            }
+            return FocusStatus(isActive: true, modeIdentifier: nil, modeName: nil)
+        }
+        return FocusStatus(isActive: false, modeIdentifier: nil, modeName: nil)
+    }
+
+    private static func parseModeNames(_ data: Data) -> [String: String] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = root["data"] as? [[String: Any]] else {
+            return [:]
+        }
+        var result: [String: String] = [:]
+        for entry in entries {
+            guard let configs = entry["modeConfigurations"] as? [String: [String: Any]] else { continue }
+            for (identifier, config) in configs {
+                guard let mode = config["mode"] as? [String: Any],
+                      let name = mode["name"] as? String,
+                      !name.isEmpty else { continue }
+                result[identifier] = name
+            }
+        }
+        return result
+    }
+
+    private static func fallbackName(for identifier: String) -> String? {
+        if identifier == defaultModeID { return "Do Not Disturb" }
+        if identifier.contains("sleep") { return "Sleep" }
+        if identifier.contains("reduce-interruptions") { return "Reduce Interruptions" }
+        return nil
+    }
+}
+
+enum FocusMode {
+    static var databaseDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/DoNotDisturb/DB", isDirectory: true)
+    }
+
+    /// Reads the live Focus state when macOS allows access to the user's Focus DB.
+    /// Returns `nil` if the files are absent or unreadable so the control degrades gracefully.
+    static func currentState() -> FocusStatus? {
+        let dir = databaseDirectory
+        let assertionsURL = dir.appendingPathComponent("Assertions.json")
+        guard let assertionsData = try? Data(contentsOf: assertionsURL) else {
+            return nil
+        }
+        let modesData = try? Data(contentsOf: dir.appendingPathComponent("ModeConfigurations.json"))
+        return FocusModeParser.parse(assertionsData: assertionsData, modesData: modesData)
+    }
+}

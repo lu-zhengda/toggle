@@ -80,10 +80,11 @@ struct ProbeEpoch: Equatable {
         (values[key] ?? 0) == captured
     }
 
-    /// An audio-output change also replaces the mute value for the new device.
+    /// An audio-output or audio-input change also replaces its mute value.
     static func keysRetired(byAction key: String) -> [String] {
         switch key {
         case "audio": [key, "mute"]
+        case "audioInput": [key, "micMute"]
         case "presentation": [key, "desktopIcons"]
         default: [key]
         }
@@ -111,6 +112,9 @@ enum RefreshFinding: Sendable {
     case airDrop(String)
     case lowPower(enabled: Bool, available: Bool)
     case muted(Bool)
-    case audio(devices: [AudioDevice], current: AudioDeviceID)
+    case audio(devices: [AudioDevice], current: AudioDeviceID, muteSupported: Bool)
+    case micMuted(Bool)
+    case audioInput(devices: [AudioDevice], current: AudioDeviceID, muteSupported: Bool)
+    case focus(FocusStatus?)
     case accessibility(Bool)
 }

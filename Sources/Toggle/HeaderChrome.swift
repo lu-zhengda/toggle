@@ -124,7 +124,7 @@ struct FeedbackRow: View {
                 .disabled(!controller.canPerform(id))
         } else {
             switch id {
-            case .doNotDisturb, .bluetooth, .airPods, .wifi, .mute, .lowPowerMode,
+            case .doNotDisturb, .bluetooth, .airPods, .wifi, .mute, .micMute, .lowPowerMode,
                  .darkMode, .ejectAllDisks, .emptyTrash, .trueTone, .nightShift:
                 Button("Settings…") { controller.openSettings(for: id) }
                     .accessibilityLabel("Open Settings for \(id.title)")

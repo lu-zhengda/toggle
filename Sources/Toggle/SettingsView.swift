@@ -351,7 +351,7 @@ struct SettingsView: View {
                     permissionRow(
                         symbol: "gearshape.2",
                         title: "Automation",
-                        controls: "Dark Mode, Mute, Finder",
+                        controls: "Finder",
                         value: controller.automationAccess.title,
                         granted: controller.automationAccess == .allowed,
                         action: controller.openAutomationSettings
