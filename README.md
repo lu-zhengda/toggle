@@ -107,6 +107,43 @@ clears the shortcut.
 | ⌘, | Open Settings |
 | ⌘Q | Quit Toggle |
 
+## Links
+
+Links are off by default. Enable **Settings → General → Links**, then
+right-click a control and choose **Copy Link**. Use the link in Shortcuts,
+Raycast, a Stream Deck button or a script to run the control without opening
+the panel. Once enabled, any app or website that opens a `toggle://` URL
+can request a change.
+
+```sh
+open -g "toggle://dark-mode"                   # the same as a click
+open -g "toggle://wifi/off"                    # does nothing if Wi-Fi is already off
+open -g "toggle://keep-awake/on?minutes=90"    # stay awake for 90 minutes
+open -g "toggle://hidden-files/on?minutes=15"  # show hidden files, restore after 15 minutes
+open -g "toggle://presentation/on?minutes=60"
+open -g "toggle://airdrop/everyone"
+open -g "toggle://lock-screen"
+```
+
+A link is `toggle://<control>/<state>?minutes=<n>`. State and minutes are optional except for Presentation.
+
+| Part | Values |
+| --- | --- |
+| Control | `wifi`, `bluetooth`, `airdrop`, `airpods`, `dark-mode`, `night-shift`, `true-tone`, `mute`, `keep-awake`, `low-power-mode`, `do-not-disturb`, `stage-manager`, `desktop-icons`, `hidden-files`, `file-extensions`, `dock-auto-hide`, `presentation`, `screen-saver`, `lock-screen`, `sleep-display`, `sleep-now`, `clear-clipboard`, `eject-all-disks`, `empty-trash` |
+| State | `on`, `off`, or `toggle`. AirDrop also takes `contacts` and `everyone`. Actions and Do Not Disturb take no state. Presentation takes `on` with minutes, or `off`. |
+| Minutes | 1 to 1440, with `keep-awake/on`, `presentation/on`, and `on` or `off` for `dark-mode`, `desktop-icons`, and `hidden-files` |
+
+Toggle reads the control from macOS before it acts, so `on` and `off` are safe
+to repeat. Toggle asks first for Wi-Fi, AirDrop, Low Power Mode, Bluetooth off
+and all one-shot actions such as Lock Screen, Clear Clipboard and Empty Trash.
+Other links can run without confirmation.
+
+Toggle accepts up to 16 links at a time and processes them in order. Cancelling
+a link prompt drops queued links and pauses new ones until links stay quiet for
+a few seconds. Toggle reports overflow, unknown links and failed changes in the
+panel. If a timer failed to restore a setting, retry the restore before starting
+another timer for it.
+
 ## Install
 
 Via Homebrew (from a private tap):

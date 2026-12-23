@@ -106,6 +106,9 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   - `SystemController.swift` — `@MainActor ObservableObject` holding all switch
     state (`@Published`) and performing every action.
   - `Shell.swift` — helpers for running processes and AppleScript.
+  - `ToggleLink.swift` — `toggle://` grammar, the per-control links offered by
+    Copy Link, and the pure plan that turns a link into a step.
+  - `LinkRunner.swift` — serial link queue, the Copy Link menu, and the Links setting.
   - `LowPowerMode.swift` — retained, invariant administrator AppleScript bridge.
   - `WiFi.swift` — CoreWLAN-backed Wi-Fi power control (no interface guessing).
   - `SystemParsing.swift` — pure version/defaults/power parsers.
@@ -196,12 +199,22 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   update checks compare `releases/latest` `tag_name` with the short version; they
   do not download an asset by name.
 
+- **Links act on a fresh read, never on the cached value.** The panel refreshes
+  only when it opens, so `LinkRunner` calls `SystemController.fresh(_:)` first.
+  It reads every probe mapped by `ToggleID.control(for:)`, including device
+  availability, and retries if an edit touches the same resource. Links are
+  opt-in and never bypass a confirmation.
+- **The `toggle` URL scheme is declared in `build-app.sh`'s Info.plist**
+  (`CFBundleURLTypes`). `swift run` builds have no bundle and receive no links.
+
 ## Adding a new toggle
 
 1. Add a `@Published var` (and an `…Available` flag if the API may be absent).
 2. Add a `toggle…()` method on `SystemController`; add its read into `refresh()`.
 3. Add an `IconButton` in `ContentView` with an SF Symbol and a `.help()` title.
 4. If it needs a private/system API, put the bridge in its own file and guard it.
+5. Its link comes from its title (`ToggleID.slug`). Add the slug to the README
+   Links table, and give its refresh probe the control's `actionKey`.
 
 ## Permissions the app relies on
 

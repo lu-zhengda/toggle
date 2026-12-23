@@ -23,10 +23,17 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     let controller = SystemController()
     let panel = TogglePanelModel()
     private var keyboardPanel: KeyboardPanel?
-    private var recovery: Task<Void, Never>?
+    private lazy var links = LinkRunner(controller: controller)
+    private lazy var recovery = Task { [controller] in await controller.recoverSessions() }
+
+    /// A link can launch the app, so it may arrive before launch finishes.
+    /// It waits for interrupted timers to be restored before it changes anything.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { links.open(url, after: recovery) }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        recovery = Task { [controller] in await controller.recoverSessions() }
+        _ = recovery
         controller.energy.recover()
         ShortcutRegistration.shared.start { [weak self] in self?.toggleKeyboardPanel() }
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -45,7 +52,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard controller.hasPendingSessions else { return .terminateNow }
         Task {
-            await recovery?.value
+            await recovery.value
             await controller.finishSessions()
             sender.reply(toApplicationShouldTerminate: true)
         }

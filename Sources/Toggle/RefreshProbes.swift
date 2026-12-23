@@ -80,6 +80,12 @@ struct ProbeEpoch: Equatable {
         (values[key] ?? 0) == captured
     }
 
+    /// A sibling may have started and finished during a link read.
+    func acceptsResource(_ key: String, since snapshot: ProbeEpoch) -> Bool {
+        let changed = values.keys.filter { captured($0) != snapshot.captured($0) }
+        return ActionGate.accepts(key, while: Set(changed))
+    }
+
     /// An audio-output change also replaces the mute value for the new device.
     static func keysRetired(byAction key: String) -> [String] {
         switch key {
@@ -88,6 +94,14 @@ struct ProbeEpoch: Equatable {
         default: [key]
         }
     }
+}
+
+/// The result of reading a single control on demand.
+enum FreshRead: Equatable, Sendable {
+    case current
+    /// An edit started while the read was running, so its value was dropped.
+    case superseded
+    case unreadable
 }
 
 struct RefreshProbe: Sendable {
