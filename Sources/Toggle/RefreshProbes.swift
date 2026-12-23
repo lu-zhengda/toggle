@@ -90,6 +90,14 @@ struct ProbeEpoch: Equatable {
     }
 }
 
+/// The result of reading a single control on demand.
+enum FreshRead: Equatable, Sendable {
+    case current
+    /// An edit started while the read was running, so its value was dropped.
+    case superseded
+    case unreadable
+}
+
 struct RefreshProbe: Sendable {
     var key: String
     var read: @Sendable () -> RefreshFinding

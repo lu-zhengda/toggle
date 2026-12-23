@@ -78,6 +78,36 @@ clears the shortcut.
 | ⌘, | Open Settings |
 | ⌘Q | Quit Toggle |
 
+## Links
+
+Every control has a `toggle://` link. Shortcuts, Raycast, a Stream Deck button,
+a script, or anything else that can open a URL can use Toggle without opening
+the panel. Right-click a control and choose **Copy Link**.
+
+```sh
+open -g "toggle://dark-mode"                   # the same as a click
+open -g "toggle://wifi/off"                    # does nothing if Wi-Fi is already off
+open -g "toggle://keep-awake/on?minutes=90"    # stay awake for 90 minutes
+open -g "toggle://hidden-files/on?minutes=15"  # show hidden files, restore after 15 minutes
+open -g "toggle://presentation/on?minutes=60"
+open -g "toggle://airdrop/everyone"
+open -g "toggle://lock-screen"
+```
+
+A link is `toggle://<control>/<state>?minutes=<n>`. Only the control is required.
+
+| Part | Values |
+| --- | --- |
+| Control | `wifi`, `bluetooth`, `airdrop`, `airpods`, `dark-mode`, `night-shift`, `true-tone`, `mute`, `keep-awake`, `low-power-mode`, `do-not-disturb`, `stage-manager`, `desktop-icons`, `hidden-files`, `file-extensions`, `dock-auto-hide`, `presentation`, `screen-saver`, `lock-screen`, `sleep-display`, `sleep-now`, `clear-clipboard`, `eject-all-disks`, `empty-trash` |
+| State | `on`, `off`, or `toggle`. AirDrop also takes `contacts` and `everyone`. Actions and Do Not Disturb take no state. Presentation takes `on` with minutes, or `off`. |
+| Minutes | 1 to 1440, with `keep-awake/on`, `presentation/on`, and `on` or `off` for `dark-mode`, `desktop-icons`, and `hidden-files` |
+
+Toggle reads the control from macOS before it acts, so `on` and `off` are safe
+to repeat. Links sent together run one at a time, in order. Bluetooth off and Empty Trash
+still ask first. A link that cannot run appears as a failure in the panel, and
+a link Toggle does not recognize changes nothing. Turn links off in
+Settings → General → Links.
+
 ## Install
 
 Via Homebrew (from a private tap):

@@ -228,6 +228,27 @@ final class SystemController: ObservableObject {
         }
     }
 
+    /// Re-read one control before a link acts on it. The panel refreshes only
+    /// when it opens, so the value it last showed can be hours old.
+    func fresh(
+        _ id: ToggleID,
+        probes: [RefreshProbe]? = nil,
+        timeoutNanoseconds: UInt64 = ProbeTiming.budgetNanoseconds
+    ) async -> FreshRead {
+        let key = id.actionKey
+        let known = probes ?? Self.liveProbes(preferredAirPodsID: airPodsPreferredID)
+        guard let read = known.first(where: { $0.key == key })?.read else { return .current }
+        let epoch = probeEpoch.captured(key)
+        let worker = Task.detached { await Self.blocking(read) }
+        guard case .value(let finding) = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
+        else { return .unreadable }
+        guard probeEpoch.accepts(key: key, captured: epoch) else { return .superseded }
+        if case .unreadable = finding { return .unreadable }
+        apply(finding)
+        reconcileTemporaryChange(key: key)
+        return .current
+    }
+
     private func publish(_ finding: RefreshFinding, generation: Int, key: String, epoch: Int) {
         guard generation == refreshGeneration else { return }
         guard probeEpoch.accepts(key: key, captured: epoch) else { return }
@@ -242,7 +263,7 @@ final class SystemController: ObservableObject {
         if unsettledProbes == 0 { hasLoadedState = true }
     }
 
-    private static func liveProbes(preferredAirPodsID: String?) -> [RefreshProbe] {
+    static func liveProbes(preferredAirPodsID: String?) -> [RefreshProbe] {
         [
             RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) },
             RefreshProbe(key: "desktopIcons") { SessionEffects.probe(.hideDesktopIcons) },
