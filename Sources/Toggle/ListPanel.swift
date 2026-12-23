@@ -178,7 +178,7 @@ struct ListPanel: View {
 }
 
 /// A compact, flat switch keeps the same contrast in the popover and preview.
-private struct PanelSwitchStyle: ToggleStyle {
+struct PanelSwitchStyle: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var enabled

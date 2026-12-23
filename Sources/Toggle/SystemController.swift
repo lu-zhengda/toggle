@@ -109,6 +109,7 @@ final class SystemController: ObservableObject {
     @Published var sessionClock = Date()
     let sessionEffects: SessionEffects
     let sessionDefaults: UserDefaults
+    let energy: EnergyMonitor
     var sessionWatch: Task<Void, Never>?
     var startingSessions = Set<ToggleID>()
     var hasPendingSessions: Bool { !temporary.isEmpty || !startingSessions.isEmpty }
@@ -167,9 +168,14 @@ final class SystemController: ObservableObject {
         }()
     }
 
-    init(sessionEffects: SessionEffects = .live, sessionDefaults: UserDefaults = .standard) {
+    init(
+        sessionEffects: SessionEffects = .live,
+        sessionDefaults: UserDefaults = .standard,
+        energy: EnergyMonitor? = nil
+    ) {
         self.sessionEffects = sessionEffects
         self.sessionDefaults = sessionDefaults
+        self.energy = energy ?? EnergyMonitor()
         airPodsPreferredID = UserDefaults.standard.string(forKey: Self.preferredAirPodsIDKey)
         let storedMode = UserDefaults.standard.string(forKey: Self.keepAwakeModeKey)
         keepAwakeMode = storedMode.flatMap(KeepAwakeMode.init(rawValue:)) ?? .both
