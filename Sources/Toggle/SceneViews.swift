@@ -29,6 +29,7 @@ struct SceneStrip: View {
             }
         }
         .frame(height: 24)
+        .compositingGroup()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Scenes")
     }
@@ -90,16 +91,18 @@ struct SceneStrip: View {
                 Image(systemName: active.needsRetry ? "arrow.clockwise" : "arrow.uturn.backward")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .modifier(OptionHelp(title: active.needsRetry ? "Retry Restore" : "Restore \(active.sceneName)"))
             .accessibilityIdentifier("active-scene-restore")
         }
-        .background(tint.opacity(0.16), in: Capsule())
+        .background(tint.opacity(0.20), in: Capsule())
         .overlay {
-            Capsule().strokeBorder(tint.opacity(contrast == .increased ? 0.7 : 0.34), lineWidth: 1)
+            if contrast == .increased {
+                Capsule().strokeBorder(tint.opacity(0.75), lineWidth: 1)
+            }
         }
     }
 
@@ -135,7 +138,7 @@ struct SceneStrip: View {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 24, height: 24)
                     .background(
                         Color.primary.opacity(hoveredID == "__drawer" ? HoverPlateMetrics.opacity : 0),
                         in: Circle()
@@ -246,6 +249,7 @@ struct SceneFeedbackRow: View {
         }
         .padding(.leading, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .compositingGroup()
         .accessibilityElement(children: .contain)
     }
 }
@@ -314,6 +318,7 @@ struct ActiveSceneOptionsView: View {
             .padding(6)
             .adaptiveGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
+        .compositingGroup()
     }
 
     private var summaryIcons: some View {
@@ -410,6 +415,7 @@ struct SceneDrawerView: View {
             }
             .frame(maxHeight: 380)
         }
+        .compositingGroup()
     }
 
     private func drawerRow(_ scene: ToggleScene) -> some View {
@@ -589,10 +595,10 @@ struct SceneEditorView: View {
                     } label: {
                         Text(ToggleScene.durationChipTitle(minutes))
                             .font(.caption.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(selected ? Color.white : Color.secondary)
                             .frame(maxWidth: .infinity, minHeight: 24)
                             .background(
-                                Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                                Capsule().fill(selected ? draft.tint.color : Color.primary.opacity(0.06))
                             )
                     }
                     .buttonStyle(.plain)
@@ -617,6 +623,7 @@ struct SceneEditorView: View {
             }
             .frame(height: 230)
         }
+        .compositingGroup()
     }
 
     private func settingRow(_ key: SceneSettingKey) -> some View {

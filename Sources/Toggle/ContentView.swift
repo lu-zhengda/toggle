@@ -63,7 +63,8 @@ struct ContentView: View {
             if let feedback = controller.feedback, !editing, sceneRoute == nil,
                feedback.isError || feedback.control?.inMoreMenu == true {
                 FeedbackRow(controller: controller, feedback: feedback)
-            } else if let sceneFeedback = scenes.feedback, !editing, sceneRoute == nil {
+            } else if let sceneFeedback = scenes.feedback, !editing, sceneRoute == nil,
+                      sceneFeedback.isError || scenes.active == nil {
                 SceneFeedbackRow(scenes: scenes, feedback: sceneFeedback)
             }
         }
