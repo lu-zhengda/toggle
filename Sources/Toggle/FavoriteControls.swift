@@ -195,7 +195,10 @@ struct FavoriteDrag: ViewModifier {
     func body(content: Content) -> some View {
         if let item {
             content.draggable(item.rawValue)
-                .contextMenu { FavoriteCommands(panel: panel, id: item) }
+                .contextMenu {
+                    FavoriteCommands(panel: panel, id: item)
+                    LinkCommands(id: item)
+                }
         } else {
             content
         }

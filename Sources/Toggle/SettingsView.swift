@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var page: SettingsPage = .toggles
     @State private var selectedID: ToggleID?
     @State private var showPreview = false
+    @AppStorage(LinkRunner.enabledKey) private var linksEnabled = LinkRunner.defaultEnabled
 
     var body: some View {
         HStack(spacing: 0) {
@@ -310,6 +311,7 @@ struct SettingsView: View {
                 .disabled(panel.state.neighbor(of: id, by: -1) == nil)
             Button("Move Down") { panel.moveRow(id, by: 1) }
                 .disabled(panel.state.neighbor(of: id, by: 1) == nil)
+            LinkCommands(id: id)
         }
         .accessibilityAction(named: "Move up") { panel.moveRow(id, by: -1) }
         .accessibilityAction(named: "Move down") { panel.moveRow(id, by: 1) }
@@ -335,6 +337,13 @@ struct SettingsView: View {
                     hairline
                     labeledRow(symbol: "keyboard", title: "Open Toggle") {
                         ShortcutRecorder(registration: .shared)
+                    }
+                    hairline
+                    labeledRow(symbol: "link", title: "Links") {
+                        Toggle("Links", isOn: $linksEnabled)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .help("Allow toggle:// links")
                     }
                 }
                 Text("Permissions").font(.headline)

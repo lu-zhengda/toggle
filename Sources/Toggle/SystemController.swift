@@ -228,6 +228,36 @@ final class SystemController: ObservableObject {
         }
     }
 
+    /// Re-read one control before a link acts on it. The panel refreshes only
+    /// when it opens, so the value it last showed can be hours old.
+    func fresh(
+        _ id: ToggleID,
+        probes: [RefreshProbe]? = nil,
+        timeoutNanoseconds: UInt64 = ProbeTiming.budgetNanoseconds
+    ) async -> FreshRead {
+        let key = id.actionKey
+        let known = probes ?? Self.liveProbes(preferredAirPodsID: airPodsPreferredID)
+        let required = known.filter { ToggleID.control(for: $0.key) == id }
+        guard !required.isEmpty else {
+            return id.isMomentary || [.keepAwake, .presentation, .doNotDisturb].contains(id) ? .current : .unreadable
+        }
+        let snapshot = probeEpoch
+        /// Read device availability and state together, under one timeout.
+        let worker = Task.detached {
+            await Self.blocking { required.map { $0.read() } }
+        }
+        let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
+        guard ActionGate.accepts(key, while: busyActions),
+              probeEpoch.acceptsResource(key, since: snapshot) else { return .superseded }
+        guard case .value(let findings) = outcome else { return .unreadable }
+        for finding in findings {
+            if case .unreadable = finding { return .unreadable }
+        }
+        for finding in findings { apply(finding) }
+        reconcileTemporaryChange(key: key)
+        return .current
+    }
+
     private func publish(_ finding: RefreshFinding, generation: Int, key: String, epoch: Int) {
         guard generation == refreshGeneration else { return }
         guard probeEpoch.accepts(key: key, captured: epoch) else { return }
@@ -242,7 +272,7 @@ final class SystemController: ObservableObject {
         if unsettledProbes == 0 { hasLoadedState = true }
     }
 
-    private static func liveProbes(preferredAirPodsID: String?) -> [RefreshProbe] {
+    static func liveProbes(preferredAirPodsID: String?) -> [RefreshProbe] {
         [
             RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) },
             RefreshProbe(key: "desktopIcons") { SessionEffects.probe(.hideDesktopIcons) },
@@ -610,16 +640,18 @@ final class SystemController: ObservableObject {
 
     func showFeedback(_ message: String, symbol: String, isError: Bool = false, control: ToggleID? = nil) {
         let value = ActionFeedback(message: message, symbol: symbol, isError: isError, control: control)
-        NSAccessibility.post(
-            element: NSApp as Any,
-            notification: .announcementRequested,
-            userInfo: [
-                .announcement: message,
-                .priority: isError
-                    ? NSAccessibilityPriorityLevel.high.rawValue
-                    : NSAccessibilityPriorityLevel.medium.rawValue,
-            ]
-        )
+        if let application = NSApp {
+            NSAccessibility.post(
+                element: application,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: message,
+                    .priority: isError
+                        ? NSAccessibilityPriorityLevel.high.rawValue
+                        : NSAccessibilityPriorityLevel.medium.rawValue,
+                ]
+            )
+        }
         if isError {
             failures = failures.filter { $0.control != control } + [value]
         } else {
@@ -834,15 +866,15 @@ final class SystemController: ObservableObject {
 
     // MARK: - Bluetooth
 
-    func toggleBluetooth() {
+    func toggleBluetooth(fromLink: Bool = false) {
         let target = !bluetooth
         guard beginAction("bluetooth") else { return }
 
-        if !target, !UserDefaults.standard.bool(forKey: Self.suppressBluetoothWarningKey) {
+        if !target, fromLink || !UserDefaults.standard.bool(forKey: Self.suppressBluetoothWarningKey) {
             Task { [weak self] in
                 let summary = await Self.offMain { BluetoothPower.connectedDeviceSummary() }
                 guard let self else { return }
-                guard self.confirmBluetoothOff(summary) else {
+                guard self.confirmBluetoothOff(summary, fromLink: fromLink) else {
                     self.retireProbes(for: "bluetooth")
                     self.busyActions.remove("bluetooth")
                     return
@@ -870,9 +902,9 @@ final class SystemController: ObservableObject {
         }
     }
 
-    private func confirmBluetoothOff(_ summary: BluetoothConnectionSummary) -> Bool {
+    private func confirmBluetoothOff(_ summary: BluetoothConnectionSummary, fromLink: Bool) -> Bool {
         let names = summary.names
-        if names.isEmpty { return true }
+        if names.isEmpty && !fromLink { return true }
 
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -883,17 +915,17 @@ final class SystemController: ObservableObject {
             info += "\n\nThat includes a Bluetooth keyboard or mouse. You may lose input "
                 + "until you turn Bluetooth back on using a built-in or wired device."
         }
-        alert.informativeText = info
+        if !names.isEmpty { alert.informativeText = info }
         alert.addButton(withTitle: "Cancel")
         let off = alert.addButton(withTitle: "Turn Off Bluetooth")
         off.hasDestructiveAction = true
-        alert.showsSuppressionButton = true
+        alert.showsSuppressionButton = !fromLink
         alert.suppressionButton?.title = "Don't warn me again"
 
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
         let confirmed = response == .alertSecondButtonReturn
-        if confirmed, alert.suppressionButton?.state == .on {
+        if confirmed, !fromLink, alert.suppressionButton?.state == .on {
             UserDefaults.standard.set(true, forKey: Self.suppressBluetoothWarningKey)
             bluetoothWarningSuppressed = true
         }
