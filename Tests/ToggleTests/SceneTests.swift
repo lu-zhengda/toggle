@@ -1,0 +1,481 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Toggle
+
+@MainActor
+private final class SceneFixture {
+    var values: [SceneSettingKey: SceneValue] = [
+        .hideDesktopIcons: .bool(false),
+        .dockAutohide: .bool(false),
+        .darkMode: .bool(false),
+        .mute: .bool(false),
+        .airDrop: .string("Contacts Only"),
+        .nightShift: .bool(false),
+        .trueTone: .bool(false),
+        .stageManager: .bool(false),
+        .hiddenFiles: .bool(false),
+        .fileExtensions: .bool(false),
+    ]
+    var unavailable: Set<SceneSettingKey> = []
+    var unreadable: Set<SceneSettingKey> = []
+    var failingWrites: Set<SceneSettingKey> = []
+    var writes: [(SceneSettingKey, SceneValue, Bool)] = []
+    var finderReloads = 0
+    var finderReloadFails = false
+    var powerAvailable = true
+    var powerAcquisitions = 0
+    var writeDelay: UInt64 = 0
+
+    var effects: SceneEffects {
+        SceneEffects(
+            isAvailable: { key in !self.unavailable.contains(key) },
+            read: { key in await self.read(key) },
+            write: { key, value, reload in await self.write(key, value: value, reload: reload) },
+            reloadFinder: { await self.reloadFinder() },
+            power: { _ in
+                guard self.powerAvailable else { return nil }
+                self.powerAcquisitions += 1
+                return PowerAssertion(types: [])
+            }
+        )
+    }
+
+    private func read(_ key: SceneSettingKey) async -> SceneValue? {
+        guard !unreadable.contains(key) else { return nil }
+        return values[key]
+    }
+
+    private func write(_ key: SceneSettingKey, value: SceneValue, reload: Bool) async -> Bool {
+        writes.append((key, value, reload))
+        if writeDelay > 0 { try? await Task.sleep(nanoseconds: writeDelay) }
+        guard !failingWrites.contains(key) else { return false }
+        values[key] = value
+        return true
+    }
+
+    private func reloadFinder() async -> Bool {
+        finderReloads += 1
+        return !finderReloadFails
+    }
+}
+
+@MainActor
+final class SceneTests: XCTestCase {
+    private func freshDefaults() throws -> UserDefaults {
+        let suite = "Toggle.SceneTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        return try XCTUnwrap(UserDefaults(suiteName: suite))
+    }
+
+    func testStartersAndSanitizationRejectInvalidScenes() throws {
+        let defaults = try freshDefaults()
+        let controller = SceneController(defaults: defaults)
+        XCTAssertEqual(controller.scenes.map(\.name), ["Share", "Focus", "Night"])
+        XCTAssertTrue(controller.scenes.allSatisfy { $0.sanitized() == $0 })
+
+        let blankName = ToggleScene(
+            id: "x", name: "   ", symbol: "sparkles", tint: .blue, defaultMinutes: 60,
+            rules: [SceneRule(key: .darkMode, target: .bool(true))]
+        )
+        XCTAssertNil(blankName.sanitized())
+
+        let emptyRules = ToggleScene(
+            id: "x", name: "Empty", symbol: "sparkles", tint: .blue, defaultMinutes: 60, rules: []
+        )
+        XCTAssertNil(emptyRules.sanitized())
+
+        let mismatchedType = ToggleScene(
+            id: "x", name: "Bad", symbol: "not-a-symbol", tint: .blue, defaultMinutes: 999,
+            rules: [
+                SceneRule(key: .darkMode, target: .string("dark")),
+                SceneRule(key: .mute, target: .bool(true)),
+                SceneRule(key: .mute, target: .bool(false)),
+            ]
+        )
+        let cleaned = try XCTUnwrap(mismatchedType.sanitized())
+        XCTAssertEqual(cleaned.symbol, "sparkles")
+        XCTAssertEqual(cleaned.defaultMinutes, 60)
+        XCTAssertEqual(cleaned.rules, [SceneRule(key: .mute, target: .bool(true))])
+
+        var draft = SceneEditorDraft.blank()
+        XCTAssertFalse(draft.canSave)
+        draft.name = "Call"
+        XCTAssertTrue(draft.canSave)
+        XCTAssertEqual(draft.buildScene()?.name, "Call")
+    }
+
+    func testSnapshotAppliesOnlyChangedSettingsAndRestoresCleanly() async throws {
+        let fixture = SceneFixture()
+        fixture.values[.airDrop] = .string("Off")
+        let defaults = try freshDefaults()
+        var refreshCount = 0
+        let controller = SceneController(
+            effects: fixture.effects,
+            defaults: defaults,
+            onSystemChange: { refreshCount += 1 }
+        )
+        let share = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.share" })
+        let now = Date()
+
+        await controller.activate(share, now: now)
+        XCTAssertEqual(controller.active?.sceneID, "builtin.share")
+        XCTAssertEqual(fixture.values[.hideDesktopIcons], .bool(true))
+        XCTAssertEqual(fixture.values[.dockAutohide], .bool(true))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Off"))
+        XCTAssertEqual(fixture.powerAcquisitions, 1)
+        XCTAssertEqual(fixture.writes.map(\.0), [.hideDesktopIcons, .dockAutohide])
+        XCTAssertEqual(fixture.finderReloads, 1)
+        XCTAssertEqual(refreshCount, 1)
+        XCTAssertNotNil(defaults.data(forKey: ActiveSceneSession.storageKey))
+
+        await controller.restoreActive()
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.hideDesktopIcons], .bool(false))
+        XCTAssertEqual(fixture.values[.dockAutohide], .bool(false))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Off"))
+        XCTAssertEqual(fixture.writes.map(\.0), [.hideDesktopIcons, .dockAutohide, .hideDesktopIcons, .dockAutohide])
+        XCTAssertEqual(fixture.finderReloads, 2)
+        XCTAssertEqual(refreshCount, 2)
+        XCTAssertNil(defaults.data(forKey: ActiveSceneSession.storageKey))
+    }
+
+    func testMultipleFinderPreferencesBatchIntoSingleFinderReload() async throws {
+        let fixture = SceneFixture()
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let cleanDesktop = ToggleScene(
+            id: "custom.clean",
+            name: "Clean",
+            symbol: "sparkles",
+            tint: .teal,
+            defaultMinutes: 30,
+            rules: [
+                SceneRule(key: .hideDesktopIcons, target: .bool(true)),
+                SceneRule(key: .hiddenFiles, target: .bool(true)),
+                SceneRule(key: .fileExtensions, target: .bool(true)),
+            ]
+        )
+
+        await controller.activate(cleanDesktop)
+        XCTAssertEqual(fixture.finderReloads, 1)
+        XCTAssertTrue(fixture.writes.allSatisfy { !$0.2 })
+
+        await controller.restoreActive()
+        XCTAssertEqual(fixture.finderReloads, 2)
+        XCTAssertEqual(fixture.values[.hideDesktopIcons], .bool(false))
+        XCTAssertEqual(fixture.values[.hiddenFiles], .bool(false))
+        XCTAssertEqual(fixture.values[.fileExtensions], .bool(false))
+    }
+
+    func testManualOverrideIsPreservedOnRestore() async throws {
+        let fixture = SceneFixture()
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let focus = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.focus" })
+
+        await controller.activate(focus)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(true))
+        XCTAssertEqual(fixture.values[.mute], .bool(true))
+
+        fixture.values[.darkMode] = .bool(false)
+        fixture.writes.removeAll()
+
+        await controller.restoreActive()
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+        XCTAssertEqual(fixture.values[.mute], .bool(false))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Contacts Only"))
+        XCTAssertFalse(fixture.writes.map(\.0).contains(.darkMode))
+    }
+
+    func testSwitchingScenesRestoresFirstBaselineBeforeSnapshottingSecond() async throws {
+        let fixture = SceneFixture()
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let focus = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.focus" })
+        let share = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.share" })
+
+        await controller.activate(focus)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(true))
+        XCTAssertEqual(fixture.values[.mute], .bool(true))
+
+        await controller.activate(share)
+        XCTAssertEqual(controller.active?.sceneID, "builtin.share")
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+        XCTAssertEqual(fixture.values[.mute], .bool(false))
+        XCTAssertEqual(fixture.values[.hideDesktopIcons], .bool(true))
+        XCTAssertEqual(fixture.values[.dockAutohide], .bool(true))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Off"))
+
+        await controller.restoreActive()
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.hideDesktopIcons], .bool(false))
+        XCTAssertEqual(fixture.values[.dockAutohide], .bool(false))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Contacts Only"))
+    }
+
+    func testActiveSceneRetapRestoresAndExplicitDurationExtendsWithoutRewriting() async throws {
+        let fixture = SceneFixture()
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let focus = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.focus" })
+        let start = Date()
+
+        await controller.activate(focus, minutes: 30, now: start)
+        let writesAfterStart = fixture.writes.count
+        let firstEnd = try XCTUnwrap(controller.active?.end)
+        XCTAssertEqual(firstEnd.timeIntervalSince(start), 30 * 60, accuracy: 1)
+
+        await controller.activate(focus, minutes: 120, now: start)
+        XCTAssertEqual(fixture.writes.count, writesAfterStart)
+        let extendedEnd = try XCTUnwrap(controller.active?.end)
+        XCTAssertEqual(extendedEnd.timeIntervalSince(start), 120 * 60, accuracy: 1)
+
+        await controller.checkDeadline(now: firstEnd)
+        XCTAssertNotNil(controller.active)
+
+        await controller.checkDeadline(now: extendedEnd)
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+
+        await controller.activate(focus, minutes: 60, now: start)
+        XCTAssertNotNil(controller.active)
+        await controller.activate(focus, now: start)
+        XCTAssertNil(controller.active)
+    }
+
+    func testKeepChangesClearsSessionWithoutRevertingPreferences() async throws {
+        let fixture = SceneFixture()
+        let defaults = try freshDefaults()
+        let controller = SceneController(effects: fixture.effects, defaults: defaults)
+        let focus = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.focus" })
+
+        await controller.activate(focus)
+        fixture.writes.removeAll()
+        controller.keepChanges()
+
+        XCTAssertNil(controller.active)
+        XCTAssertTrue(fixture.writes.isEmpty)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(true))
+        XCTAssertNil(defaults.data(forKey: ActiveSceneSession.storageKey))
+    }
+
+    func testTemporarySessionConflictBlocksActivationCleanly() async throws {
+        let fixture = SceneFixture()
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let share = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.share" })
+
+        await controller.activate(share, temporaryConflicts: [.presentation])
+        XCTAssertNil(controller.active)
+        XCTAssertTrue(fixture.writes.isEmpty)
+        XCTAssertEqual(controller.feedback?.message, "End Presentation first.")
+        XCTAssertEqual(controller.feedback?.isError, true)
+    }
+
+    func testUnavailableHardwareSettingIsSkippedGracefully() async throws {
+        let fixture = SceneFixture()
+        fixture.unavailable.insert(.trueTone)
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let night = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.night" })
+
+        await controller.activate(night)
+        XCTAssertEqual(controller.active?.entries.map(\.key), [.darkMode, .nightShift])
+        XCTAssertEqual(fixture.values[.darkMode], .bool(true))
+        XCTAssertEqual(fixture.values[.nightShift], .bool(true))
+        XCTAssertEqual(fixture.values[.trueTone], .bool(false))
+
+        await controller.restoreActive()
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+        XCTAssertEqual(fixture.values[.nightShift], .bool(false))
+    }
+
+    func testUnreadableSnapshotFailsClosedBeforeWritingAnything() async throws {
+        let fixture = SceneFixture()
+        fixture.unreadable.insert(.dockAutohide)
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let share = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.share" })
+
+        await controller.activate(share)
+        XCTAssertNil(controller.active)
+        XCTAssertTrue(fixture.writes.isEmpty)
+        XCTAssertEqual(fixture.powerAcquisitions, 0)
+        XCTAssertEqual(controller.feedback?.isError, true)
+    }
+
+    func testPartialWriteFailureRollsBackAlreadyChangedSettings() async throws {
+        let fixture = SceneFixture()
+        fixture.failingWrites.insert(.dockAutohide)
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let share = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.share" })
+
+        await controller.activate(share)
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.hideDesktopIcons], .bool(false))
+        XCTAssertEqual(fixture.values[.dockAutohide], .bool(false))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Contacts Only"))
+        XCTAssertEqual(controller.feedback?.isError, true)
+        XCTAssertEqual(controller.feedback?.canRetry, false)
+    }
+
+    func testFailedRestoreMarksNeedsRetryAndRecoversAfterRelaunch() async throws {
+        let fixture = SceneFixture()
+        let defaults = try freshDefaults()
+        let controller = SceneController(effects: fixture.effects, defaults: defaults)
+        let focus = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.focus" })
+
+        await controller.activate(focus)
+        fixture.unreadable.insert(.darkMode)
+        await controller.restoreActive()
+
+        XCTAssertEqual(controller.active?.needsRetry, true)
+        XCTAssertEqual(controller.feedback?.canRetry, true)
+        XCTAssertEqual(fixture.values[.mute], .bool(false))
+        XCTAssertEqual(fixture.values[.darkMode], .bool(true))
+
+        let relaunched = SceneController(effects: fixture.effects, defaults: defaults)
+        fixture.unreadable.remove(.darkMode)
+        let powerBefore = fixture.powerAcquisitions
+        await relaunched.recoverScene()
+
+        XCTAssertNil(relaunched.active)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+        XCTAssertEqual(fixture.powerAcquisitions, powerBefore)
+        XCTAssertNil(defaults.data(forKey: ActiveSceneSession.storageKey))
+    }
+
+    func testFinishForTerminationRestoresInFlightScene() async throws {
+        let fixture = SceneFixture()
+        fixture.writeDelay = 20_000_000
+        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let focus = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.focus" })
+
+        let startTask = Task { await controller.activate(focus) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+        await controller.finishForTermination()
+        await startTask.value
+
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+        XCTAssertEqual(fixture.values[.mute], .bool(false))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Contacts Only"))
+    }
+
+    func testSceneCRUDPersistsAndProtectsActiveScene() async throws {
+        let fixture = SceneFixture()
+        let defaults = try freshDefaults()
+        let controller = SceneController(effects: fixture.effects, defaults: defaults)
+        let custom = ToggleScene(
+            id: "custom.call",
+            name: "Call",
+            symbol: "video.fill",
+            tint: .blue,
+            defaultMinutes: 30,
+            rules: [SceneRule(key: .mute, target: .bool(false)), SceneRule(key: .keepAwake, target: .bool(true))]
+        )
+
+        controller.saveScene(custom)
+        XCTAssertEqual(controller.scenes.last?.name, "Call")
+        controller.moveScene(id: "custom.call", by: -1)
+        XCTAssertEqual(controller.scenes[2].id, "custom.call")
+
+        let reloaded = SceneController(effects: fixture.effects, defaults: defaults)
+        XCTAssertEqual(reloaded.scenes.map(\.id), controller.scenes.map(\.id))
+
+        await reloaded.activate(custom)
+        reloaded.deleteScene(id: "custom.call")
+        XCTAssertNotNil(reloaded.scene(withID: "custom.call"))
+        reloaded.restoreDefaultScenes()
+        XCTAssertEqual(reloaded.scenes.count, 4)
+
+        await reloaded.restoreActive()
+        reloaded.deleteScene(id: "custom.call")
+        XCTAssertNil(reloaded.scene(withID: "custom.call"))
+        reloaded.restoreDefaultScenes()
+        XCTAssertEqual(reloaded.scenes.map(\.id), ToggleScene.starters.map(\.id))
+    }
+
+    func testPreferenceBoolParserHandlesMissingTypesAndInvalidText() {
+        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(nil, defaultValue: true), true)
+        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(nil, defaultValue: false), false)
+        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(true, defaultValue: false), true)
+        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(NSNumber(value: 0), defaultValue: true), false)
+        XCTAssertEqual(LiveSceneBridge.parseBoolPreference("YES", defaultValue: false), true)
+        XCTAssertEqual(LiveSceneBridge.parseBoolPreference("0", defaultValue: true), false)
+        XCTAssertNil(LiveSceneBridge.parseBoolPreference("maybe", defaultValue: false))
+    }
+
+    func testSceneViewsRenderInLightAndDarkWithoutShadows() async throws {
+        _ = NSApplication.shared
+        let fixture = SceneFixture()
+        let scenes = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let controller = SystemController()
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        let focus = try XCTUnwrap(scenes.scenes.first { $0.id == "builtin.focus" })
+
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            try assertRendersCleanly(
+                ContentView(controller: controller, panel: panel, scenes: scenes, isInteractive: false)
+                    .environment(\.colorScheme, scheme),
+                size: NSSize(width: ContentView.width, height: 600)
+            )
+            try assertRendersCleanly(
+                SceneDrawerView(scenes: scenes, temporaryConflicts: [], onBack: {}, onNew: {}, onEdit: { _ in })
+                    .padding(12)
+                    .frame(width: ContentView.width)
+                    .environment(\.colorScheme, scheme),
+                size: NSSize(width: ContentView.width, height: 420)
+            )
+            try assertRendersCleanly(
+                SceneEditorView(
+                    scenes: scenes,
+                    draft: SceneEditorDraft(scene: focus),
+                    onCancel: {},
+                    onSave: { _ in },
+                    onDelete: { _ in }
+                )
+                .padding(12)
+                .frame(width: ContentView.width)
+                .environment(\.colorScheme, scheme),
+                size: NSSize(width: ContentView.width, height: 500)
+            )
+        }
+
+        await scenes.activate(focus)
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            try assertRendersCleanly(
+                ContentView(controller: controller, panel: panel, scenes: scenes, isInteractive: false)
+                    .environment(\.colorScheme, scheme),
+                size: NSSize(width: ContentView.width, height: 600)
+            )
+        }
+        await scenes.restoreActive()
+    }
+
+    private func assertRendersCleanly<V: View>(_ view: V, size: NSSize) throws {
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.hasShadow = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        host.displayIfNeeded()
+        if let root = window.contentView {
+            assertNoShadow(root)
+        }
+        host.removeFromSuperview()
+    }
+
+    private func assertNoShadow(_ view: NSView) {
+        if let layer = view.layer {
+            XCTAssertEqual(layer.shadowOpacity, 0, "\(type(of: view))")
+        }
+        for child in view.subviews {
+            assertNoShadow(child)
+        }
+    }
+}

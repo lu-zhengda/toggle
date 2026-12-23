@@ -9,10 +9,11 @@ struct ToggleApp: App {
             ContentView(
                 controller: delegate.controller,
                 panel: delegate.panel,
+                scenes: delegate.scenes,
                 openSettings: delegate.openSettings
             )
         } label: {
-            MenuBarLabel(controller: delegate.controller)
+            MenuBarLabel(controller: delegate.controller, scenes: delegate.scenes)
         }
         .menuBarExtraStyle(.window)
     }
@@ -22,11 +23,17 @@ struct ToggleApp: App {
 final class ToggleDelegate: NSObject, NSApplicationDelegate {
     let controller = SystemController()
     let panel = TogglePanelModel()
+    lazy var scenes = SceneController(onSystemChange: { [weak controller] in
+        controller?.refresh()
+    })
     private var keyboardPanel: KeyboardPanel?
     private var recovery: Task<Void, Never>?
+    private var sceneRecovery: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         recovery = Task { [controller] in await controller.recoverSessions() }
+        sceneRecovery = Task { [scenes] in await scenes.recoverScene() }
+        scenes.startClockObservers()
         ShortcutRegistration.shared.start { [weak self] in self?.toggleKeyboardPanel() }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(clockChanged), name: NSWorkspace.didWakeNotification, object: nil
@@ -42,16 +49,19 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard controller.hasPendingSessions else { return .terminateNow }
+        guard controller.hasPendingSessions || scenes.hasPendingScene else { return .terminateNow }
         Task {
             await recovery?.value
+            await sceneRecovery?.value
             await controller.finishSessions()
+            await scenes.finishForTermination()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        scenes.stopClockObservers()
         ShortcutRegistration.shared.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
@@ -72,7 +82,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let window = KeyboardPanel(
-            controller: controller, panel: panel,
+            controller: controller, panel: panel, scenes: scenes,
             openSettings: { [weak self] in self?.openSettings() }
         )
         keyboardPanel = window
@@ -82,13 +92,19 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
 
 private struct MenuBarLabel: View {
     @ObservedObject var controller: SystemController
+    @ObservedObject var scenes: SceneController = .preview
 
     var body: some View {
         image.accessibilityLabel(label)
     }
 
     private var image: Image {
-        if controller.feedback?.isError == true { return Image(systemName: "exclamationmark.triangle.fill") }
+        if controller.feedback?.isError == true || scenes.feedback?.isError == true {
+            return Image(systemName: "exclamationmark.triangle.fill")
+        }
+        if let active = scenes.active {
+            return Image(systemName: active.needsRetry ? "exclamationmark.triangle.fill" : active.symbol)
+        }
         if controller.temporary[.presentation]?.needsRetry == false { return Image(systemName: "rectangle.on.rectangle") }
         if controller.keepAwake { return Image(systemName: "cup.and.saucer.fill") }
         return Image(nsImage: ToggleMark.menuBarImage)
@@ -96,7 +112,10 @@ private struct MenuBarLabel: View {
 
     private var label: String {
         var parts = ["Toggle"]
-        if controller.feedback?.isError == true { parts.append("Action failed") }
+        if controller.feedback?.isError == true || scenes.feedback?.isError == true { parts.append("Action failed") }
+        if let active = scenes.active {
+            parts.append(active.needsRetry ? "\(active.sceneName) restore failed" : "\(active.sceneName) active")
+        }
         if controller.temporary[.presentation]?.needsRetry == false { parts.append("Presenting") }
         if controller.keepAwake { parts.append("Keep Awake is on") }
         return parts.joined(separator: ", ")

@@ -8,7 +8,12 @@ final class KeyboardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    init(controller: SystemController, panel: TogglePanelModel, openSettings: @escaping () -> Void) {
+    init(
+        controller: SystemController,
+        panel: TogglePanelModel,
+        scenes: SceneController = .preview,
+        openSettings: @escaping () -> Void
+    ) {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: ContentView.width, height: 580),
             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false
@@ -20,7 +25,7 @@ final class KeyboardPanel: NSPanel {
         level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         let view = ContentView(
-            controller: controller, panel: panel, openSettings: openSettings,
+            controller: controller, panel: panel, scenes: scenes, openSettings: openSettings,
             dismissPanel: { [weak self] in self?.orderOut(nil) }
         )
         let host = NSHostingView(rootView: view.fixedSize())

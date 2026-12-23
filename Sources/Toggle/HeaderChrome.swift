@@ -29,11 +29,18 @@ enum HeaderAction: Equatable, CaseIterable, Hashable {
 struct MoreMenu: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
+    @ObservedObject var scenes: SceneController = .preview
     let interactive: Bool
 
     var body: some View {
         Menu {
-            if !controller.temporary.isEmpty || controller.keepAwake {
+            if scenes.active != nil || !controller.temporary.isEmpty || controller.keepAwake {
+                if let active = scenes.active {
+                    Button(active.needsRetry ? "Retry Restore · \(active.sceneName)" : "Restore \(active.sceneName)") {
+                        Task { await scenes.restoreActive() }
+                    }
+                    .disabled(scenes.isBusy)
+                }
                 if controller.keepAwake {
                     Button("End Keep Awake") { controller.setKeepAwake(false) }
                 }

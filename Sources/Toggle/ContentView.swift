@@ -5,6 +5,7 @@ struct ContentView: View {
     static let width = GridTileLabel.defaultPanelWidth
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
+    @ObservedObject var scenes: SceneController = .preview
     var isInteractive = true
     var maxScrollHeight: CGFloat = 520
     var openSettings: () -> Void = {}
@@ -19,12 +20,13 @@ struct ContentView: View {
     @State private var preferredColumn: Int?
     @State private var menu = DropdownInteraction()
     @State private var editing = false
+    @State private var sceneRoute: ScenePanelRoute?
     @State private var highlight = 0
     @State private var measurement = PanelMeasurement()
     @State private var panelSize = PanelSizeKey.defaultValue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if editing {
                 HStack {
                     Text("Favorites").font(.headline)
@@ -35,21 +37,36 @@ struct ContentView: View {
                 .frame(height: 32)
                 .padding(.horizontal, 4)
                 FavoritesEditor(panel: panel, availability: controller.toggleAvailability)
+            } else if let route = sceneRoute {
+                sceneView(route)
             } else if let id = standaloneOptions {
                 choices(for: id)
             } else {
                 header
+                SceneStrip(
+                    scenes: scenes,
+                    isInteractive: isInteractive,
+                    temporaryConflicts: Set(controller.temporary.keys),
+                    onOpenDrawer: { openSceneRoute(.list) },
+                    onOpenActiveOptions: { openSceneRoute(.activeOptions) },
+                    onEditScene: { openSceneRoute(.editor(SceneEditorDraft(scene: $0))) },
+                    onNewScene: { openSceneRoute(.editor(.blank())) }
+                )
                 if !panel.state.favorites.isEmpty {
                     favorites
                     Divider().padding(.horizontal, 6)
                 }
                 content
             }
-            if let feedback = controller.feedback, !editing, feedback.isError || feedback.control?.inMoreMenu == true {
+            if let feedback = controller.feedback, !editing, sceneRoute == nil,
+               feedback.isError || feedback.control?.inMoreMenu == true {
                 FeedbackRow(controller: controller, feedback: feedback)
+            } else if let sceneFeedback = scenes.feedback, !editing, sceneRoute == nil {
+                SceneFeedbackRow(scenes: scenes, feedback: sceneFeedback)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .frame(width: Self.width)
         .reportPanelRoot(to: frameStore)
         .background {
@@ -131,7 +148,7 @@ struct ContentView: View {
             ForEach(HeaderAction.allCases, id: \.self) { action in
                 headerButton(action)
             }
-            MoreMenu(controller: controller, panel: panel, interactive: isInteractive)
+            MoreMenu(controller: controller, panel: panel, scenes: scenes, interactive: isInteractive)
         }
     }
 
@@ -310,9 +327,70 @@ struct ContentView: View {
     private func resetNavigation() {
         menu = DropdownInteraction()
         editing = false
+        sceneRoute = nil
         current = nil
         preferredColumn = nil
         highlight = 0
+    }
+
+    private func openSceneRoute(_ route: ScenePanelRoute) {
+        menu = DropdownInteraction()
+        editing = false
+        sceneRoute = route
+    }
+
+    private func closeSceneRoute() {
+        if case .editor = sceneRoute {
+            sceneRoute = .list
+        } else {
+            sceneRoute = nil
+            panelFocused = true
+        }
+    }
+
+    @ViewBuilder
+    private func sceneView(_ route: ScenePanelRoute) -> some View {
+        switch route {
+        case .list:
+            SceneDrawerView(
+                scenes: scenes,
+                temporaryConflicts: Set(controller.temporary.keys),
+                onBack: { closeSceneRoute() },
+                onNew: { openSceneRoute(.editor(.blank())) },
+                onEdit: { openSceneRoute(.editor(SceneEditorDraft(scene: $0))) }
+            )
+        case .activeOptions:
+            if let active = scenes.active {
+                ActiveSceneOptionsView(
+                    scenes: scenes,
+                    active: active,
+                    onBack: { closeSceneRoute() },
+                    onEdit: { openSceneRoute(.editor(SceneEditorDraft(scene: $0))) }
+                )
+            } else {
+                SceneDrawerView(
+                    scenes: scenes,
+                    temporaryConflicts: Set(controller.temporary.keys),
+                    onBack: { closeSceneRoute() },
+                    onNew: { openSceneRoute(.editor(.blank())) },
+                    onEdit: { openSceneRoute(.editor(SceneEditorDraft(scene: $0))) }
+                )
+            }
+        case .editor(let draft):
+            SceneEditorView(
+                scenes: scenes,
+                draft: draft,
+                onCancel: { closeSceneRoute() },
+                onSave: { saved in
+                    scenes.saveScene(saved)
+                    sceneRoute = .list
+                },
+                onDelete: { id in
+                    scenes.deleteScene(id: id)
+                    sceneRoute = .list
+                }
+            )
+        }
     }
 
     private func closeEditor() {
@@ -337,6 +415,11 @@ struct ContentView: View {
         if editing {
             guard press.key == .escape else { return .ignored }
             closeEditor()
+            return .handled
+        }
+        if sceneRoute != nil {
+            guard press.key == .escape else { return .ignored }
+            closeSceneRoute()
             return .handled
         }
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }

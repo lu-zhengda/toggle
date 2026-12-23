@@ -43,6 +43,19 @@ Extensions, on always means shown.
 Each control shows its own progress. Unrelated controls stay available.
 Failures remain visible until dismissed, retried, or resolved.
 
+## Scenes
+
+Switch multiple settings at once from the Scenes strip at the top of the panel
+(**Share**, **Focus**, and **Night** out of the box), or create custom scenes
+from the Scenes drawer. Right-click any scene to pick a duration (`15m`, `30m`,
+`1h`, `2h`, or `Indefinitely`).
+
+Before changing anything, Toggle snapshots each setting's live state and only
+writes settings that differ. Ending a scene — in one click, when its timer
+expires, on quit, or after an unexpected exit — restores only what the scene
+changed and leaves any manual overrides untouched. Scene Keep Awake uses its
+own power assertion so standalone Keep Awake stays intact.
+
 ## Temporary changes
 
 Use the arrow on Dark Mode, Desktop Icons, or Hidden Files to change the
