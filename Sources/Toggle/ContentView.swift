@@ -76,7 +76,9 @@ struct ContentView: View {
                 )
             }
         }
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
+        .background {
+            Color.clear.adaptiveGlass(in: RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
+        }
         .overlay {
             if !isInteractive {
                 RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous)
@@ -226,7 +228,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .modifier(OptionHelp(title: "Back"))
-                Text(id == .mute ? "Audio Output" : id.title).font(.headline)
+                Text(id == .mute ? "Audio Output" : id == .micMute ? "Audio Input" : id.title).font(.headline)
                 Spacer(minLength: 0)
                 if let value = ToggleActions.subtitle(id, controller: controller) {
                     Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -405,7 +407,7 @@ struct ContentView: View {
             modeButton(.list, symbol: "list.bullet", key: "2")
         }
         .padding(2)
-        .adaptiveGlass(in: Capsule())
+        .background { Color.clear.adaptiveGlass(in: Capsule()) }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: panel.viewMode)
         .accessibilityIdentifier(PanelFrameID.viewSwitch)
         .reportPanelFrame(PanelFrameID.viewSwitch, to: frameStore)

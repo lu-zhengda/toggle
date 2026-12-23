@@ -297,6 +297,89 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertTrue(row.allSatisfy { abs($0.minY - row[0].minY) < 1 })
     }
 
+    func testMicMuteAndActiveFocusRenderGlyphsAndLabelsInBothLayouts() throws {
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let controller = SystemController()
+            controller.keepAwake = true
+            controller.keepAwakeUntil = controller.keepAwakeClock.addingTimeInterval(45 * 60)
+            controller.airDropMode = "Contacts Only"
+            controller.audioDevices = [AudioDevice(id: 1, name: "Studio Speakers")]
+            controller.audioOutputID = 1
+            controller.refreshTargeted([
+                RefreshProbe(key: "wifi") { .wifi(isOn: true, available: true, networkName: "Home Wi-Fi") },
+                RefreshProbe(key: "bluetooth") { .bluetooth(true) },
+                RefreshProbe(key: "trueTone") { .trueTone(enabled: true, available: true) },
+                RefreshProbe(key: "audioInput") {
+                    .audioInput(
+                        devices: [AudioDevice(id: 42, name: "Desk Mic")],
+                        current: 42
+                    )
+                },
+                RefreshProbe(key: "micMute") { .micMuted(true) },
+                RefreshProbe(key: "doNotDisturb") {
+                    .focus(FocusStatus(isActive: true, modeIdentifier: "com.apple.sleep.sleep-mode", modeName: "Sleep"))
+                },
+            ])
+            let deadline = Date().addingTimeInterval(2)
+            while (!controller.micMuteAvailable || !controller.micMuted || controller.doNotDisturbActive != true)
+                && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertTrue(controller.micMuteAvailable)
+            XCTAssertTrue(controller.micMuted)
+            XCTAssertEqual(controller.doNotDisturbActive, true)
+
+            for mode in [PanelViewMode.grid, .list] {
+                let panel = TogglePanelModel(defaults: try freshDefaults())
+                panel.viewMode = mode
+                let store = PanelFrameStore()
+                let view = ContentView(
+                    controller: controller, panel: panel, isInteractive: false, maxScrollHeight: 620, frameStore: store
+                )
+                .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.95))
+                .environment(\.colorScheme, scheme)
+                .transaction { $0.disablesAnimations = true }
+                let host = NSHostingView(rootView: view)
+                let window = try mount(host, size: NSSize(width: ContentView.width, height: 720), scheme: scheme)
+                defer { window.orderOut(nil); window.contentView = nil }
+                let shot = try fittedSnapshot(SurfaceSession(panel: panel, store: store, window: window, host: host))
+                if let dir = ProcessInfo.processInfo.environment["TOGGLE_SHOTS"] {
+                    let data = try XCTUnwrap(shot.rep.representation(using: .png, properties: [:]))
+                    try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("panel-\(mode.rawValue)-\(scheme).png"))
+                }
+                for button in [PanelViewMode.grid, .list] {
+                    let frame = try XCTUnwrap(shot.frames[PanelFrameID.mode(button)])
+                    XCTAssertGreaterThan(inkPixels(in: frame, shot: shot, light: scheme == .dark), 4)
+                }
+                for id in [ToggleID.micMute, .doNotDisturb] {
+                    let context = "\(mode) \(scheme) \(id)"
+                    let plate = try XCTUnwrap(shot.frames[PanelFrameID.plate(id)], context)
+                    let label = try XCTUnwrap(shot.frames[PanelFrameID.label(id)], context)
+                    let sample = try XCTUnwrap(shot.color(at: CGPoint(x: plate.midX, y: plate.minY + 4)))
+                    let tint = try XCTUnwrap(components(sample))
+                    XCTAssertGreaterThan(tint[id == .micMute ? 0 : 2] - tint[1], 0.15, context)
+                    let center = plate.insetBy(dx: plate.width * 0.27, dy: plate.height * 0.27)
+                    XCTAssertGreaterThan(inkPixels(in: center, shot: shot, light: true), 6, "Glyph " + context)
+                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .dark), 12, "Label " + context)
+                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .light), 12, "Background " + context)
+                }
+            }
+        }
+    }
+
+    private func inkPixels(in rect: CGRect, shot: PanelSnapshot, light: Bool) -> Int {
+        var count = 0
+        for y in Int(rect.minY)..<Int(rect.maxY) {
+            for x in Int(rect.minX)..<Int(rect.maxX) {
+                guard let color = shot.color(at: CGPoint(x: x, y: y)), let rgb = components(color) else { continue }
+                if light ? rgb.prefix(3).allSatisfy({ $0 > 0.75 }) : rgb.prefix(3).allSatisfy({ $0 < 0.25 }) {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
     func testHoverPlateIsAFaintFlatFill() throws {
         XCTAssertGreaterThanOrEqual(HoverPlateMetrics.opacity, 0.06)
         XCTAssertLessThanOrEqual(HoverPlateMetrics.opacity, 0.10)
@@ -451,10 +534,10 @@ final class PanelChromeTests: XCTestCase {
         return SurfaceSession(panel: panel, store: store, window: window, host: host)
     }
 
-    private func mount(_ host: NSView, size: NSSize) throws -> NSWindow {
+    private func mount(_ host: NSView, size: NSSize, scheme: ColorScheme = .dark) throws -> NSWindow {
         _ = NSApplication.shared
         let window = borderlessPanel()
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         host.appearance = window.appearance
         window.setContentSize(size)
         host.frame = NSRect(origin: .zero, size: size)

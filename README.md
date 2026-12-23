@@ -27,13 +27,15 @@ Extensions, on always means shown.
   from the visibility menu.
 - **AirPods** connects or disconnects the selected pair. If several pairs are
   available and none is selected, the device picker opens first.
-- **Mute** controls the current audio output. Its arrow opens the output picker.
+- **Mute and Mute Mic** control audio output and microphone mute natively via
+  CoreAudio on devices with master mute or mute on every channel. Toggle never
+  changes volume to simulate mute. The arrows open the output and input device pickers.
 - **Dark Mode, Night Shift, and True Tone** control appearance and display warmth.
 - **Keep Awake** prevents system sleep, display sleep, or both. Choose the
   default duration and available timer choices in Settings → General.
 - **Low Power Mode, Do Not Disturb, and Stage Manager** control power, Focus,
-  and window management. Do Not Disturb uses best-effort Control Center
-  scripting and does not report a persistent on/off state.
+  and window management. Do Not Disturb shows the live Focus state when
+  readable and uses best-effort Control Center scripting to toggle.
 - **Finder & Dock** controls desktop icons, hidden files, file extensions,
   and Dock auto-hide.
 - **Actions** includes Presentation, Screen Saver, Lock Screen, and Sleep Display.
@@ -95,7 +97,7 @@ Keep Awake durations, toggle order, and permission shortcuts.
 
 macOS gates a few toggles behind privacy approvals — click Allow on first use:
 
-- **Automation** (System Events / Finder) — Dark Mode, Mute, Empty Trash
+- **Automation** (Finder, System Events) — Eject All Disks, Empty Trash, Do Not Disturb, and the Dark Mode fallback
 - **Accessibility** — Do Not Disturb
 - **Bluetooth** — Bluetooth toggle and AirPods connect
 

@@ -132,7 +132,7 @@ enum ActionGate {
 
     private static func resource(for key: String) -> String {
         switch key {
-        case "audio", "mute", "airPods", "bluetooth": "sound"
+        case "audio", "mute", "audioInput", "micMute", "airPods", "bluetooth": "sound"
         case "desktopIcons", "hiddenFiles", "fileExtensions", "presentation", "eject", "emptyTrash": "finder"
         case "wifi", "airDrop": "sharing"
         default: key
@@ -152,7 +152,11 @@ extension ToggleID {
     }
 
     static func control(for key: String) -> ToggleID? {
-        key == "audio" ? .mute : allCases.first { $0.actionKey == key }
+        switch key {
+        case "audio": .mute
+        case "audioInput": .micMute
+        default: allCases.first { $0.actionKey == key }
+        }
     }
 }
 

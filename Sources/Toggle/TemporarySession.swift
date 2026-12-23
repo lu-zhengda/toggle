@@ -124,18 +124,21 @@ struct SessionEffects: Sendable {
     static let live = SessionEffects(
         read: { id in
             if id == .darkMode {
-                let result = await Shell.execute("/usr/bin/osascript", [
-                    "-e", "tell application \"System Events\" to get dark mode of appearance preferences",
-                ], timeout: 10)
-                guard result.success else { return nil }
-                return Bool(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                return Appearance.isDark()
             }
             guard let key = finderKey(id) else { return nil }
-            let result = await Shell.execute("/usr/bin/defaults", ["read", "com.apple.finder", key], timeout: 5)
-            return preferenceValue(id, from: result)
+            let raw = SystemPreferences.readBool(
+                domain: "com.apple.finder",
+                key: key,
+                defaultValue: id == .hideDesktopIcons
+            )
+            return raw != (id == .hideDesktopIcons)
         },
         write: { id, value in
             if id == .darkMode {
+                if Appearance.hasNativeWrite, Appearance.setDark(value) {
+                    return true
+                }
                 let script = "tell application \"System Events\" to tell appearance preferences to set dark mode to \(value)"
                 return await Shell.execute("/usr/bin/osascript", ["-e", script], timeout: 15).success
             }
@@ -145,34 +148,39 @@ struct SessionEffects: Sendable {
                 "write", "com.apple.finder", key, "-bool", raw ? "true" : "false",
             ], timeout: 5)
             guard result.success else { return false }
-            return await Shell.execute("/usr/bin/killall", ["Finder"], timeout: 5).success
+            return await SystemPreferences.reloadProcessIfRunning("Finder")
         }
     )
 
     /// Background refresh must not request Automation permission.
     static func probe(_ id: ToggleID) -> RefreshFinding {
-        let result: CommandResult
-        if id == .darkMode {
-            result = Shell.readDefaults("-g", "AppleInterfaceStyle")
-        } else if let key = finderKey(id) {
-            result = Shell.readDefaults("com.apple.finder", key)
-        } else {
-            return .unreadable
-        }
-        guard let value = preferenceValue(id, from: result) else { return .unreadable }
         switch id {
-        case .darkMode: return .darkMode(value)
-        case .hiddenFiles: return .hiddenFiles(value)
-        case .hideDesktopIcons: return .desktopIconsVisible(!value)
-        default: return .unreadable
+        case .darkMode:
+            return .darkMode(Appearance.isDark())
+        case .hiddenFiles:
+            return .hiddenFiles(SystemPreferences.readBool(
+                domain: "com.apple.finder",
+                key: "AppleShowAllFiles",
+                defaultValue: false
+            ))
+        case .hideDesktopIcons:
+            return .desktopIconsVisible(SystemPreferences.readBool(
+                domain: "com.apple.finder",
+                key: "CreateDesktop",
+                defaultValue: true
+            ))
+        default:
+            return .unreadable
         }
     }
 
     static func preferenceValue(_ id: ToggleID, from result: CommandResult) -> Bool? {
         guard id == .darkMode || finderKey(id) != nil else { return nil }
         guard result.success else {
+            let lowered = result.stderr.lowercased()
+            let missingKey = lowered.contains("does not exist") || lowered.contains("could not find key")
             if !result.timedOut, result.launchError == nil, result.terminationStatus == 1,
-               result.stderr.contains("does not exist") { return false }
+               missingKey { return false }
             return nil
         }
         let raw = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
