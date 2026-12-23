@@ -101,6 +101,19 @@ struct EnergyPresence: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
+/// Sits behind the rows so the monitor can tell whether the pointer is on them.
+private struct EnergyListAnchor: NSViewRepresentable {
+    let monitor: EnergyMonitor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        monitor.attachList(view)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 struct EnergySwitch: View {
     @ObservedObject var monitor: EnergyMonitor
 
@@ -208,7 +221,9 @@ struct EnergyPage: View {
                     )
                 }
             }
+            .background(EnergyListAnchor(monitor: monitor))
             .onHover { monitor.holdOrder = $0 }
+            .onDisappear { monitor.holdOrder = false }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Top Energy Use")
         } else {

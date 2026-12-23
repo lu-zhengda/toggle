@@ -11,11 +11,17 @@ struct ProcessSample: Equatable, Sendable {
     var name: String
     /// Energy billed so far in nanojoules. Nil when macOS will not share another user's process.
     var energy: UInt64?
+    /// Already suspended, by the user or by anything else.
+    var stopped = false
+    /// Attached to a terminal, so a shell is watching over it.
+    var terminal = false
 }
 
 struct ProcessSnapshot: Equatable, Sendable {
     var time: TimeInterval
     var samples: [pid_t: ProcessSample]
+    /// Wall-clock microseconds when the scan began, on the same clock as a process's start.
+    var stamp: UInt64 = 0
 }
 
 struct RunningAppInfo: Equatable, Sendable {
@@ -24,6 +30,7 @@ struct RunningAppInfo: Equatable, Sendable {
     var bundleID: String?
     var regular: Bool
     var background: Bool
+    var bundlePath: String?
 }
 
 /// Reads the kernel's per-process energy counters. They need no privileges for
@@ -40,25 +47,40 @@ enum ProcessEnergy {
 
     static let isSupported: Bool = (energy(of: getpid()) ?? 0) > 0
 
-    static func snapshot() -> ProcessSnapshot {
+    /// `SSTOP` from `sys/proc.h`, which Swift does not import.
+    private static let stoppedStatus: UInt32 = 4
+
+    /// A pause only needs the process tree, so it skips the energy counters.
+    static func snapshot(energy wanted: Bool = true) -> ProcessSnapshot {
+        var clock = timeval()
+        gettimeofday(&clock, nil)
+        let stamp = UInt64(clock.tv_sec) * 1_000_000 + UInt64(clock.tv_usec)
         var samples: [pid_t: ProcessSample] = [:]
         for pid in allPIDs() {
             guard let info = info(of: pid) else { continue }
-            let responsible = responsibleLookup?(pid) ?? pid
+            let responsible = wanted ? responsibleLookup?(pid) ?? pid : pid
             samples[pid] = ProcessSample(
                 pid: pid,
                 parent: pid_t(bitPattern: info.pbi_ppid),
                 responsible: responsible > 0 ? responsible : pid,
                 started: startStamp(info),
                 name: name(info),
-                energy: energy(of: pid)
+                energy: wanted ? energy(of: pid) : nil,
+                stopped: info.pbi_status == stoppedStatus,
+                terminal: info.pbi_flags & UInt32(PROC_FLAG_CONTROLT) != 0
             )
         }
-        return ProcessSnapshot(time: ProcessInfo.processInfo.systemUptime, samples: samples)
+        return ProcessSnapshot(time: ProcessInfo.processInfo.systemUptime, samples: samples, stamp: stamp)
     }
 
-    static func startStamp(of pid: pid_t) -> UInt64? {
-        info(of: pid).map(startStamp)
+    static func state(of pid: pid_t) -> ProcessState? {
+        info(of: pid).map { ProcessState(started: startStamp($0), stopped: $0.pbi_status == stoppedStatus) }
+    }
+
+    static func path(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
     }
 
     static func power() -> PowerReading {
@@ -80,7 +102,8 @@ enum ProcessEnergy {
                 name: app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "App",
                 bundleID: app.bundleIdentifier,
                 regular: app.activationPolicy == .regular,
-                background: app.activationPolicy == .prohibited
+                background: app.activationPolicy == .prohibited,
+                bundlePath: app.bundleURL?.resolvingSymlinksInPath().path
             )
         }
     }

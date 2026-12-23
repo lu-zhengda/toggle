@@ -25,70 +25,118 @@ enum AgentCatalog {
     }
 }
 
+/// Who a process's energy is charged to.
+enum EnergyOwner: Hashable, Sendable {
+    case agent(String)
+    case app(ProcessIdentity)
+    case system
+}
+
+/// The energy spent between two neighbouring snapshots. Keeping one per interval
+/// means work done by a process that has since exited still counts for as long
+/// as the window covers it.
+struct EnergyTally: Equatable, Sendable {
+    var joules: [EnergyOwner: Double] = [:]
+}
+
 enum EnergyAttribution {
     private static let chainLimit = 32
     private static let protectedBundleIDs: Set<String> = ["com.apple.finder"]
 
-    private enum Owner: Hashable {
-        case agent(String)
-        case app(pid_t)
-        case system
+    static func tally(from earlier: ProcessSnapshot, to later: ProcessSnapshot, apps: [RunningAppInfo]) -> EnergyTally {
+        let appsByPID = Dictionary(apps.map { ($0.pid, $0) }) { first, _ in first }
+        var owners: [pid_t: EnergyOwner] = [:]
+        var tally = EnergyTally()
+        for sample in later.samples.values {
+            let owner = owner(of: sample.pid, in: later, apps: appsByPID, known: &owners)
+            tally.joules[owner, default: 0] += Double(spent(by: sample, since: earlier)) / 1_000_000_000
+        }
+        return tally
+    }
+
+    /// Nanojoules a process spent since the earlier snapshot. A process that was
+    /// already running but has no earlier reading counts as nothing, because its
+    /// whole lifetime would otherwise land in one interval.
+    static func spent(by sample: ProcessSample, since earlier: ProcessSnapshot) -> UInt64 {
+        guard let energy = sample.energy else { return 0 }
+        if let before = earlier.samples[sample.pid], before.started == sample.started {
+            guard let was = before.energy, energy >= was else { return 0 }
+            return energy - was
+        }
+        return sample.started >= earlier.stamp ? energy : 0
+    }
+
+    /// Compares each snapshot with the one before it. `history` is oldest first.
+    static func report(
+        power: PowerReading,
+        history: [ProcessSnapshot],
+        apps: [RunningAppInfo],
+        ownPID: pid_t
+    ) -> EnergyReport {
+        guard let latest = history.last, let first = history.first else {
+            return report(power: power, tallies: [], elapsed: 0, latest: nil, apps: apps, ownPID: ownPID)
+        }
+        return report(
+            power: power,
+            tallies: zip(history, history.dropFirst()).map { tally(from: $0, to: $1, apps: apps) },
+            elapsed: latest.time - first.time,
+            latest: latest,
+            apps: apps,
+            ownPID: ownPID
+        )
     }
 
     static func report(
         power: PowerReading,
-        earlier: ProcessSnapshot?,
-        later: ProcessSnapshot,
+        tallies: [EnergyTally],
+        elapsed: TimeInterval,
+        latest: ProcessSnapshot?,
         apps: [RunningAppInfo],
         ownPID: pid_t
     ) -> EnergyReport {
         var report = EnergyReport(power: power)
-        guard let earlier, later.time - earlier.time > 0 else {
+        guard let latest, !tallies.isEmpty, elapsed > 0 else {
             report.systemWatts = power.watts ?? 0
             return report
         }
-        let elapsed = later.time - earlier.time
         let appsByPID = Dictionary(apps.map { ($0.pid, $0) }) { first, _ in first }
-        var owners: [pid_t: Owner] = [:]
-        var joules: [Owner: Double] = [:]
-        var members: [Owner: [pid_t]] = [:]
-        for sample in later.samples.values {
-            let owner = owner(of: sample.pid, in: later, apps: appsByPID, known: &owners)
-            members[owner, default: []].append(sample.pid)
-            guard let energy = sample.energy else { continue }
-            var spent = energy
-            if let before = earlier.samples[sample.pid], before.started == sample.started {
-                spent = energy >= (before.energy ?? 0) ? energy - (before.energy ?? 0) : 0
-            }
-            joules[owner, default: 0] += Double(spent) / 1_000_000_000
+        var joules: [EnergyOwner: Double] = [:]
+        for tally in tallies {
+            for (owner, amount) in tally.joules { joules[owner, default: 0] += amount }
         }
-        for (owner, pids) in members {
-            let watts = (joules[owner] ?? 0) / elapsed
-            let depths = Dictionary(uniqueKeysWithValues: pids.map { ($0, ancestry(of: $0, in: later).count) })
-            let ordered = pids.sorted { (depths[$0] ?? 0, $0) < (depths[$1] ?? 0, $1) }
+        var system = 0.0
+        for (owner, amount) in joules {
+            let watts = amount / elapsed
             switch owner {
             case .system:
-                continue
+                system += watts
             case .agent(let name):
-                report.consumers.append(EnergyConsumer(
-                    id: "agent:\(name)", kind: .agent, name: name, watts: watts, pids: ordered
-                ))
-            case .app(let pid):
-                guard let app = appsByPID[pid] else { continue }
+                report.consumers.append(EnergyConsumer(id: "agent:\(name)", kind: .agent, name: name, watts: watts))
+            case .app(let identity):
+                guard let app = appsByPID[identity.pid], let root = latest.samples[identity.pid],
+                      root.started == identity.started else {
+                    system += watts
+                    continue
+                }
                 let isAgent = app.bundleID.map(AgentCatalog.bundleIDs.contains) ?? false
                 let protected = app.bundleID.map(protectedBundleIDs.contains) ?? false
                 report.consumers.append(EnergyConsumer(
-                    id: "app:\(pid)", kind: isAgent ? .agent : .app, name: app.name, watts: watts,
-                    pids: ordered, appPID: pid,
-                    canControl: app.regular && !protected && pid != ownPID
+                    id: "app:\(identity.pid)", kind: isAgent ? .agent : .app, name: app.name, watts: watts,
+                    app: identity,
+                    canControl: app.regular && !protected && identity.pid != ownPID && !root.terminal
                 ))
             }
+        }
+        /// The counters are estimates and can add up to more than the Mac drew.
+        /// Everything then shrinks by the same factor so the parts never exceed the whole.
+        let observed = report.consumers.reduce(system) { $0 + $1.watts }
+        if let measured = power.watts, observed > measured, observed > 0 {
+            for index in report.consumers.indices { report.consumers[index].watts *= measured / observed }
         }
         report.consumers.sort { ($0.watts, $1.id) > ($1.watts, $0.id) }
         report.agentWatts = report.consumers.filter { $0.kind == .agent }.reduce(0) { $0 + $1.watts }
         report.appWatts = report.consumers.filter { $0.kind == .app }.reduce(0) { $0 + $1.watts }
-        let observedSystem = (joules[.system] ?? 0) / elapsed
-        report.systemWatts = power.watts.map { max($0 - report.agentWatts - report.appWatts, 0) } ?? observedSystem
+        report.systemWatts = power.watts.map { max($0 - report.agentWatts - report.appWatts, 0) } ?? system
         report.measured = true
         return report
     }
@@ -97,18 +145,19 @@ enum EnergyAttribution {
         of pid: pid_t,
         in snapshot: ProcessSnapshot,
         apps: [pid_t: RunningAppInfo],
-        known: inout [pid_t: Owner]
-    ) -> Owner {
+        known: inout [pid_t: EnergyOwner]
+    ) -> EnergyOwner {
         if let owner = known[pid] { return owner }
         let chain = ancestry(of: pid, in: snapshot)
-        var owner = Owner.system
+        var owner = EnergyOwner.system
         let agent = chain.first { AgentCatalog.agentName(forProcess: $0.name) != nil && apps[$0.pid] == nil }
         if let name = agent.flatMap({ AgentCatalog.agentName(forProcess: $0.name) }) {
             owner = .agent(name)
         } else if let sample = snapshot.samples[pid] {
             let candidates = [sample.responsible] + chain.map(\.pid)
-            if let app = candidates.lazy.compactMap({ apps[$0] }).first(where: { !$0.background }) {
-                owner = .app(app.pid)
+            if let app = candidates.lazy.compactMap({ apps[$0] }).first(where: { !$0.background }),
+               let root = snapshot.samples[app.pid] {
+                owner = .app(ProcessIdentity(pid: app.pid, started: root.started))
             }
         }
         known[pid] = owner

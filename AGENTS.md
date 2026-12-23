@@ -169,6 +169,14 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   children first.** The paused list is saved so the next launch can undo it. Do
   not offer pause for terminal agents: stopping a shell's job from outside
   confuses the shell's job control.
+- **Never choose signal targets from energy attribution.** Attribution follows
+  the responsible process and counts shells, tools, and services against an app.
+  `PauseTargets` reads the process tree again and takes only the app and the
+  descendants that run from its bundle, with no terminal, no other app, and no
+  agent command. A process that is already stopped is left alone.
+- **A pid is not an identity.** Check the start time (`ProcessIdentity`) right
+  before every `SIGSTOP`, `SIGCONT`, and quit. A pause leaves the saved record
+  only when the process is seen running again or is gone.
 - Packaging requires `LSUIElement` true, the usage strings in `build-app.sh`'s
   Info.plist (`NSAppleEventsUsageDescription`, `NSBluetoothAlwaysUsageDescription`),
   and the Apple Events entitlement in `Toggle.entitlements`. Release builds use

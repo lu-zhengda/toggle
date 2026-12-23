@@ -82,6 +82,17 @@ enum EnergyUnit: Equatable, Sendable {
     }
 }
 
+/// A pid alone can be handed to a new process. The start time tells the two apart.
+struct ProcessIdentity: Codable, Hashable, Sendable {
+    var pid: Int32
+    var started: UInt64
+}
+
+struct ProcessState: Equatable, Sendable {
+    var started: UInt64
+    var stopped: Bool
+}
+
 struct EnergyConsumer: Identifiable, Equatable, Sendable {
     enum Kind: String, Sendable {
         case agent
@@ -92,9 +103,8 @@ struct EnergyConsumer: Identifiable, Equatable, Sendable {
     var kind: Kind
     var name: String
     var watts: Double
-    /// Parents come before their children so a pause never leaves a waiting parent awake.
-    var pids: [pid_t]
-    var appPID: pid_t?
+    /// The app's main process. Pause and quit act only while it is still this one.
+    var app: ProcessIdentity?
     var canControl = false
 }
 
@@ -107,7 +117,8 @@ struct EnergyReport: Equatable, Sendable {
     /// False until two process snapshots exist to compare.
     var measured = false
 
-    var totalWatts: Double { agentWatts + appWatts + systemWatts }
+    /// The measured whole-Mac draw. The split is only a fallback when nothing was measured.
+    var totalWatts: Double { power.watts ?? agentWatts + appWatts + systemWatts }
 
     var unit: EnergyUnit {
         if power.onBattery, let capacity = power.capacityWattHours, capacity > 0 {
@@ -153,15 +164,52 @@ struct EnergyReport: Equatable, Sendable {
     }
 }
 
-struct PausedProcess: Codable, Equatable, Sendable {
-    var pid: Int32
-    var started: UInt64
-}
-
 struct PausedConsumer: Equatable, Sendable {
     var consumer: EnergyConsumer
-    var processes: [PausedProcess]
+    /// Only what this pause stopped itself, parents before their children.
+    var processes: [ProcessIdentity]
     var until: Date
+}
+
+/// Picks what a pause may stop: the app's main process and the helpers it runs
+/// from its own bundle. Attribution is wider than this on purpose, because a
+/// shell, a tool, or a service counted against an app is not the app's to stop.
+enum PauseTargets {
+    static let limit = 512
+
+    /// Parents come before their children so a pause never leaves a waiting parent awake.
+    static func family(
+        of app: ProcessIdentity,
+        bundlePath: String?,
+        in snapshot: ProcessSnapshot,
+        otherApps: Set<pid_t>,
+        ownPID: pid_t,
+        path: (pid_t) -> String?
+    ) -> [ProcessIdentity] {
+        guard app.pid > 1, app.pid != ownPID, let root = snapshot.samples[app.pid],
+              root.started == app.started, !root.terminal else { return [] }
+        var family = [app]
+        guard let bundlePath, !bundlePath.isEmpty else { return family }
+        let prefix = bundlePath.hasSuffix("/") ? bundlePath : bundlePath + "/"
+        var children: [pid_t: [pid_t]] = [:]
+        for sample in snapshot.samples.values where sample.parent != sample.pid {
+            children[sample.parent, default: []].append(sample.pid)
+        }
+        var seen: Set<pid_t> = [app.pid]
+        var index = 0
+        while index < family.count {
+            let parent = family[index].pid
+            index += 1
+            for pid in (children[parent] ?? []).sorted() where family.count < limit {
+                guard pid > 1, pid != ownPID, seen.insert(pid).inserted, let sample = snapshot.samples[pid],
+                      !sample.terminal, !otherApps.contains(pid),
+                      AgentCatalog.agentName(forProcess: sample.name) == nil,
+                      path(pid)?.hasPrefix(prefix) == true else { continue }
+                family.append(ProcessIdentity(pid: pid, started: sample.started))
+            }
+        }
+        return family
+    }
 }
 
 struct EnergyRow: Identifiable, Equatable, Sendable {
@@ -177,32 +225,27 @@ enum EnergyRows {
 
     /// Ranks what is worth showing. A paused consumer keeps the rate it had when
     /// it was paused so it holds its place instead of sinking to zero. While the
-    /// pointer is over the list the previous order holds, so a row cannot move
+    /// list is held every row stays in its slot, even one that would have dropped
+    /// out, and newcomers only fill free slots at the end, so a row cannot move
     /// out from under a click.
     static func visible(
         report: EnergyReport?,
         paused: [String: PausedConsumer],
-        previous: [String] = [],
+        previous: [EnergyRow] = [],
         holdOrder: Bool = false
     ) -> [EnergyRow] {
-        var rows: [EnergyRow] = []
-        var seen = Set<String>()
+        var current: [String: EnergyRow] = [:]
         for consumer in report?.consumers ?? [] {
-            if let pause = paused[consumer.id] {
-                var held = consumer
-                held.watts = max(consumer.watts, pause.consumer.watts)
-                rows.append(EnergyRow(consumer: held, pausedUntil: pause.until))
-            } else if consumer.watts >= floorWatts {
-                rows.append(EnergyRow(consumer: consumer))
-            } else {
-                continue
-            }
-            seen.insert(consumer.id)
+            current[consumer.id] = EnergyRow(consumer: consumer)
         }
-        for pause in paused.values where !seen.contains(pause.consumer.id) {
-            rows.append(EnergyRow(consumer: pause.consumer, pausedUntil: pause.until))
+        for pause in paused.values {
+            var held = pause.consumer
+            held.watts = max(current[held.id]?.consumer.watts ?? 0, held.watts)
+            current[held.id] = EnergyRow(consumer: held, pausedUntil: pause.until)
         }
-        rows.sort { ($0.consumer.watts, $1.id) > ($1.consumer.watts, $0.id) }
+        let rows = current.values
+            .filter { $0.pausedUntil != nil || $0.consumer.watts >= floorWatts }
+            .sorted { ($0.consumer.watts, $1.id) > ($1.consumer.watts, $0.id) }
         let kept = rows.filter { $0.pausedUntil != nil }.count
         var ranked: [EnergyRow] = []
         var open = max(limit - kept, 0)
@@ -215,10 +258,17 @@ enum EnergyRows {
             }
         }
         guard holdOrder, !previous.isEmpty else { return ranked }
-        let position = Dictionary(uniqueKeysWithValues: previous.enumerated().map { ($1, $0) })
-        let known = ranked.filter { position[$0.id] != nil }
-            .sorted { (position[$0.id] ?? 0) < (position[$1.id] ?? 0) }
-        return known + ranked.filter { position[$0.id] == nil }
+        var held = previous.map { row -> EnergyRow in
+            if let now = current[row.id] { return now }
+            var gone = row.consumer
+            gone.watts = 0
+            return EnergyRow(consumer: gone)
+        }
+        let shown = Set(held.map(\.id))
+        for row in ranked where !shown.contains(row.id) && (row.pausedUntil != nil || held.count < limit) {
+            held.append(row)
+        }
+        return held
     }
 }
 

@@ -55,14 +55,18 @@ watts. Click it or press ⌘B to see where the power goes.
   and Copilot CLI are recognized by name. The builds and tools an agent starts
   count toward the agent, not the terminal or app that hosts it.
 - **Pause** stops an app for one minute, then lets it continue. Click again to
-  resume sooner. **Quit** asks the app to quit, so it can still offer to save.
-  Terminal agents are listed without these buttons.
+  resume sooner. It stops the app and the helpers inside the app's own bundle.
+  Shells, command-line tools, and system services working for the app keep
+  running, and so does anything that was already suspended. **Quit** asks the
+  app to quit, so it can still offer to save. Terminal agents, and apps started
+  from a terminal, are listed without these buttons.
 - **Low Power Mode** is on the same page when the Mac supports it.
 
 The figures are estimates from the energy macOS bills to each process, and need
 Apple silicon. Toggle measures only while its panel is open, keeps no history,
-and sends nothing off the Mac. If Toggle exits while an app is paused, the app
-resumes the next time Toggle launches. Hide the reading under
+and sends nothing off the Mac. When the per-process estimates add up to more
+than the measured draw, they are scaled down to fit it. If Toggle exits while an
+app is paused, the app resumes the next time Toggle launches. Hide the reading under
 Settings → General.
 
 ## Temporary changes

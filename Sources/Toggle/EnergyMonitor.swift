@@ -6,10 +6,13 @@ struct EnergySource: Sendable {
     var supported: Bool
     var hasBattery: Bool
     var power: @Sendable () -> PowerReading
-    var processes: @Sendable () -> ProcessSnapshot
+    /// The argument says whether the energy counters are wanted.
+    var processes: @Sendable (Bool) -> ProcessSnapshot
     var apps: @MainActor @Sendable () -> [RunningAppInfo]
-    var startStamp: @Sendable (pid_t) -> UInt64?
-    var signal: @Sendable (pid_t, Int32) -> Void
+    var state: @Sendable (pid_t) -> ProcessState?
+    var path: @Sendable (pid_t) -> String?
+    /// Returns whether the signal was delivered.
+    var signal: @Sendable (pid_t, Int32) -> Bool
     var quit: @MainActor @Sendable (pid_t) -> Bool
     var icon: @MainActor @Sendable (pid_t) -> NSImage?
 
@@ -17,10 +20,11 @@ struct EnergySource: Sendable {
         supported: ProcessEnergy.isSupported,
         hasBattery: ProcessEnergy.power().hasBattery,
         power: { ProcessEnergy.power() },
-        processes: { ProcessEnergy.snapshot() },
+        processes: { ProcessEnergy.snapshot(energy: $0) },
         apps: { ProcessEnergy.runningApps() },
-        startStamp: { ProcessEnergy.startStamp(of: $0) },
-        signal: { _ = kill($0, $1) },
+        state: { ProcessEnergy.state(of: $0) },
+        path: { ProcessEnergy.path(of: $0) },
+        signal: { kill($0, $1) == 0 },
         quit: { NSRunningApplication(processIdentifier: $0)?.terminate() ?? false },
         icon: { NSRunningApplication(processIdentifier: $0)?.icon }
     )
@@ -30,10 +34,11 @@ struct EnergySource: Sendable {
         supported: true,
         hasBattery: false,
         power: { PowerReading() },
-        processes: { ProcessSnapshot(time: 0, samples: [:]) },
+        processes: { _ in ProcessSnapshot(time: 0, samples: [:]) },
         apps: { [] },
-        startStamp: { _ in nil },
-        signal: { _, _ in },
+        state: { _ in nil },
+        path: { _ in nil },
+        signal: { _, _ in false },
         quit: { _ in false },
         icon: { _ in nil }
     )
@@ -60,14 +65,24 @@ final class EnergyMonitor: ObservableObject {
     /// Set while the pointer is over the list so rows hold still.
     var holdOrder = false
     var interval: Duration = .seconds(2)
+    /// How long to wait before trying again to wake a process that stayed stopped.
+    var retryInterval: Duration = .seconds(2)
+    /// Where the pointer is in a window's coordinates. Tests move it.
+    var pointer: @MainActor (NSWindow) -> NSPoint = { $0.mouseLocationOutsideOfEventStream }
 
     let isSupported: Bool
     private let source: EnergySource
     private let defaults: UserDefaults
     private var history: [ProcessSnapshot] = []
+    /// `tallies[n]` covers `history[n]` to `history[n + 1]`.
+    private var tallies: [EnergyTally] = []
     private var loop: Task<Void, Never>?
     private let hosts = NSHashTable<NSView>.weakObjects()
+    private weak var list: NSView?
     private var resumes: [String: Task<Void, Never>] = [:]
+    /// Left stopped by a previous run and not yet seen running again.
+    private var stranded: [ProcessIdentity] = []
+    private var retry: Task<Void, Never>?
 
     var isShown: Bool { isSupported && isEnabled }
     var title: String { report?.title ?? (source.hasBattery ? "Battery" : "Energy") }
@@ -102,10 +117,11 @@ final class EnergyMonitor: ObservableObject {
         }
         guard isShown, loop == nil else { return }
         loop = Task { [weak self] in
-            repeat {
+            while !Task.isCancelled {
                 await self?.sample()
                 try? await Task.sleep(for: self?.interval ?? .seconds(2))
-            } while !Task.isCancelled && self?.isOnScreen == true
+                guard self?.isOnScreen == true else { break }
+            }
             if !Task.isCancelled { self?.loop = nil }
         }
     }
@@ -116,56 +132,101 @@ final class EnergyMonitor: ObservableObject {
         hosts.add(view)
     }
 
+    /// Registers the view behind the rows, so the list can tell when the pointer is on it.
+    func attachList(_ view: NSView) {
+        list = view
+    }
+
     private var isOnScreen: Bool {
         hosts.allObjects.contains { $0.window?.isVisible == true }
     }
 
+    /// Asked every time the rows are about to change, because a hover event
+    /// never arrives for a pointer that was already resting there.
+    private var pointerIsOverList: Bool {
+        guard let list, let window = list.window, window.isVisible else { return false }
+        return list.convert(list.bounds, to: nil).contains(pointer(window))
+    }
+
+    /// Reads once and publishes, unless the task was cancelled on the way,
+    /// which is what closing the panel does.
     func sample() async {
+        guard !Task.isCancelled else { return }
         let apps = source.apps()
         let source = source
-        let reading = await Task.detached { (source.power(), source.processes()) }.value
+        let previous = history.last
+        let read = Task.detached { () -> (PowerReading, ProcessSnapshot, EnergyTally?)? in
+            guard !Task.isCancelled else { return nil }
+            let power = source.power()
+            let snapshot = source.processes(true)
+            guard !Task.isCancelled else { return nil }
+            let tally = previous.map { EnergyAttribution.tally(from: $0, to: snapshot, apps: apps) }
+            return (power, snapshot, tally)
+        }
+        let reading = await withTaskCancellationHandler { await read.value } onCancel: { read.cancel() }
+        guard let reading, !Task.isCancelled, history.last?.time == previous?.time else { return }
         history.append(reading.1)
+        if let tally = reading.2 { tallies.append(tally) }
         let baseline = EnergyWindow.baseline(in: history.map(\.time))
         if let baseline {
             history.removeFirst(baseline)
-        } else if history.count > 1 {
+            tallies.removeFirst(baseline)
+        } else {
             history.removeFirst(history.count - 1)
+            tallies.removeAll()
         }
         report = EnergyAttribution.report(
             power: reading.0,
-            earlier: baseline == nil ? nil : history.first,
-            later: reading.1,
+            tallies: tallies,
+            elapsed: reading.1.time - (history.first?.time ?? reading.1.time),
+            latest: reading.1,
             apps: apps,
             ownPID: getpid()
         )
-        for (id, pause) in paused where !pause.processes.contains(where: { source.startStamp($0.pid) == $0.started }) {
+        for (id, pause) in paused where !pause.processes.contains(where: isCurrent) {
             resume(id)
         }
         refreshRows()
     }
 
     func icon(for consumer: EnergyConsumer) -> NSImage? {
-        consumer.appPID.flatMap(source.icon)
+        (consumer.app?.pid).flatMap(source.icon)
     }
 
     // MARK: - Pause and quit
 
     func isPaused(_ id: String) -> Bool { paused[id] != nil }
 
-    /// Stops every process of an app for a minute, then lets it continue.
+    /// Stops an app and the helpers from its own bundle for a minute, then lets
+    /// them continue. The targets come from a fresh look at the process tree and
+    /// never from the report, which is older and counts far more than the app.
     func pause(_ consumer: EnergyConsumer, now: Date = Date()) {
-        guard consumer.canControl, paused[consumer.id] == nil else { return }
-        let own = getpid()
-        let processes = consumer.pids.filter { $0 > 1 && $0 != own }.compactMap { pid in
-            source.startStamp(pid).map { PausedProcess(pid: pid, started: $0) }
-        }
-        guard !processes.isEmpty else { return }
-        paused[consumer.id] = PausedConsumer(
-            consumer: consumer, processes: processes, until: now.addingTimeInterval(Self.pauseSeconds)
+        guard consumer.canControl, let app = consumer.app, paused[consumer.id] == nil else { return }
+        let apps = source.apps()
+        let family = PauseTargets.family(
+            of: app,
+            bundlePath: apps.first { $0.pid == app.pid }?.bundlePath,
+            in: source.processes(false),
+            otherApps: Set(apps.filter { !$0.background && $0.pid != app.pid }.map(\.pid)),
+            ownPID: getpid(),
+            path: source.path
+        )
+        /// Anything already suspended is left alone, so resuming never wakes it.
+        let targets = family.filter { source.state($0.pid) == ProcessState(started: $0.started, stopped: false) }
+        guard !targets.isEmpty else { return }
+        let id = consumer.id
+        paused[id] = PausedConsumer(
+            consumer: consumer, processes: targets, until: now.addingTimeInterval(Self.pauseSeconds)
         )
         savePaused()
-        for process in processes { source.signal(process.pid, SIGSTOP) }
-        let id = consumer.id
+        let stopped = targets.filter { isCurrent($0) && source.signal($0.pid, SIGSTOP) }
+        if stopped != targets {
+            paused[id] = stopped.isEmpty ? nil : paused[id].map {
+                PausedConsumer(consumer: $0.consumer, processes: stopped, until: $0.until)
+            }
+            savePaused()
+        }
+        guard !stopped.isEmpty else { return }
         resumes[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.pauseSeconds), clock: .continuous)
             guard !Task.isCancelled else { return }
@@ -174,10 +235,22 @@ final class EnergyMonitor: ObservableObject {
         refreshRows()
     }
 
+    /// The pause stays on record, and on the row, until every process it
+    /// stopped has been seen running again.
     func resume(_ id: String) {
         resumes.removeValue(forKey: id)?.cancel()
-        guard let pause = paused.removeValue(forKey: id) else { return }
-        wake(pause.processes)
+        guard let pause = paused[id] else { return }
+        let left = wake(pause.processes)
+        if left.isEmpty {
+            paused[id] = nil
+        } else {
+            paused[id] = PausedConsumer(consumer: pause.consumer, processes: left, until: pause.until)
+            resumes[id] = Task { [weak self] in
+                try? await Task.sleep(for: self?.retryInterval ?? .seconds(2), clock: .continuous)
+                guard !Task.isCancelled else { return }
+                self?.resume(id)
+            }
+        }
         savePaused()
         refreshRows()
     }
@@ -186,34 +259,59 @@ final class EnergyMonitor: ObservableObject {
         if row.pausedUntil != nil { resume(row.id) } else { pause(row.consumer) }
     }
 
-    /// Asks the app to quit the way its own Quit command would, so it can still offer to save.
+    /// Asks the app to quit the way its own Quit command would, so it can still
+    /// offer to save. Nothing is sent if the pid now belongs to something else.
     func quit(_ consumer: EnergyConsumer) {
-        guard consumer.canControl, let pid = consumer.appPID else { return }
+        guard consumer.canControl, let app = consumer.app else { return }
         resume(consumer.id)
-        _ = source.quit(pid)
+        guard isCurrent(app) else { return }
+        _ = source.quit(app.pid)
     }
 
     func resumeAll() {
         for id in Array(paused.keys) { resume(id) }
+        settleStranded()
     }
 
-    /// Wakes anything a previous run left paused.
+    /// Wakes anything a previous run left paused, and keeps trying for what does not wake.
     func recover() {
         guard let data = defaults.data(forKey: Self.pausedKey) else { return }
-        defaults.removeObject(forKey: Self.pausedKey)
-        guard let processes = try? JSONDecoder().decode([PausedProcess].self, from: data) else { return }
-        wake(processes)
+        stranded += (try? JSONDecoder().decode([ProcessIdentity].self, from: data)) ?? []
+        settleStranded()
     }
 
-    /// Children wake before their parents, and only if the process is still the one that was paused.
-    private func wake(_ processes: [PausedProcess]) {
-        for process in processes.reversed() where source.startStamp(process.pid) == process.started {
-            source.signal(process.pid, SIGCONT)
+    private func settleStranded() {
+        retry?.cancel()
+        retry = nil
+        stranded = wake(stranded)
+        savePaused()
+        guard !stranded.isEmpty else { return }
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: self?.retryInterval ?? .seconds(2), clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.settleStranded()
         }
     }
 
+    private func isCurrent(_ process: ProcessIdentity) -> Bool {
+        source.state(process.pid)?.started == process.started
+    }
+
+    /// Children wake before their parents, and only if the process is still the
+    /// one that was paused. Returns what is still stopped, in the order given.
+    private func wake(_ processes: [ProcessIdentity]) -> [ProcessIdentity] {
+        var left: [ProcessIdentity] = []
+        for process in processes.reversed() where isCurrent(process) {
+            let sent = source.signal(process.pid, SIGCONT)
+            if !sent || source.state(process.pid) == ProcessState(started: process.started, stopped: true) {
+                left.append(process)
+            }
+        }
+        return left.reversed()
+    }
+
     private func savePaused() {
-        let processes = paused.values.flatMap(\.processes)
+        let processes = paused.values.flatMap(\.processes) + stranded
         if processes.isEmpty {
             defaults.removeObject(forKey: Self.pausedKey)
         } else if let data = try? JSONEncoder().encode(processes) {
@@ -223,7 +321,7 @@ final class EnergyMonitor: ObservableObject {
 
     private func refreshRows() {
         rows = EnergyRows.visible(
-            report: report, paused: paused, previous: rows.map(\.id), holdOrder: holdOrder
+            report: report, paused: paused, previous: rows, holdOrder: holdOrder || pointerIsOverList
         )
     }
 }
