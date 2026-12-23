@@ -119,6 +119,10 @@ final class ToggleLinkTests: XCTestCase {
             "toggle://lock-screen/on",
             "toggle://empty-trash/off",
             "toggle://do-not-disturb/on",
+            "toggle://energy",
+            "toggle://battery",
+            "toggle://pause",
+            "toggle://quit",
         ]
         for id in ToggleID.allCases where id.isMomentary || id == .doNotDisturb {
             XCTAssertNil(try link("toggle://\(id.slug)/toggle"))
@@ -241,7 +245,11 @@ final class LinkRunnerTests: XCTestCase {
         addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: LinkRunner.enabledKey)
         let system = LinkSystem(writeDelay: writeDelay)
-        let controller = SystemController(sessionEffects: system.effects, sessionDefaults: defaults)
+        let controller = SystemController(
+            sessionEffects: system.effects,
+            sessionDefaults: defaults,
+            energy: EnergyMonitor(source: .inert, defaults: defaults)
+        )
         let runner = LinkRunner(
             controller: controller, defaults: defaults, probes: system.probes, patienceNanoseconds: 2_000_000_000
         )
@@ -566,6 +574,53 @@ final class LinkRunnerTests: XCTestCase {
         XCTAssertEqual(linkTrash.buttons.first?.keyEquivalent, "\r")
         XCTAssertEqual(linkTrash.buttons.last?.hasDestructiveAction, true)
         XCTAssertEqual(SystemController.makeEmptyTrashAlert(fromLink: false).messageText, "Empty the Trash?")
+
+        let wifiConfirmation = try XCTUnwrap(LinkStep.press.confirmation(for: .wifi, isOn: true))
+        for alert in [LinkRunner.makeAlert(for: wifiConfirmation), emptyBluetooth, linkTrash] {
+            try assertEscapeAndCommandPeriodCancel(alert)
+        }
+    }
+
+    private func assertEscapeAndCommandPeriodCancel(_ alert: NSAlert) throws {
+        final class Spy: NSObject {
+            var clicks = 0
+            @objc func clicked(_ sender: Any?) { clicks += 1 }
+        }
+        let cancel = try XCTUnwrap(alert.buttons.first)
+        XCTAssertTrue(alert.window.defaultButtonCell === cancel.cell)
+        let spy = Spy()
+        cancel.target = spy
+        cancel.action = #selector(Spy.clicked(_:))
+
+        let escape = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: alert.window.windowNumber,
+            context: nil,
+            characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false,
+            keyCode: 53
+        ))
+        XCTAssertTrue(alert.window.performKeyEquivalent(with: escape))
+        XCTAssertEqual(spy.clicks, 1)
+
+        let commandPeriod = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: 0,
+            windowNumber: alert.window.windowNumber,
+            context: nil,
+            characters: ".",
+            charactersIgnoringModifiers: ".",
+            isARepeat: false,
+            keyCode: 47
+        ))
+        XCTAssertTrue(alert.window.performKeyEquivalent(with: commandPeriod))
+        XCTAssertEqual(spy.clicks, 2)
     }
 
     func testCancelDrainsQueueBlocksStreamAndResumesAfterPauseForGeneralPrompt() async throws {

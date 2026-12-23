@@ -109,6 +109,7 @@ final class SystemController: ObservableObject {
     @Published var sessionClock = Date()
     let sessionEffects: SessionEffects
     let sessionDefaults: UserDefaults
+    let energy: EnergyMonitor
     var bluetoothSummaryReader: @Sendable () -> BluetoothConnectionSummary = {
         BluetoothPower.connectedDeviceSummary()
     }
@@ -174,9 +175,14 @@ final class SystemController: ObservableObject {
         }()
     }
 
-    init(sessionEffects: SessionEffects = .live, sessionDefaults: UserDefaults = .standard) {
+    init(
+        sessionEffects: SessionEffects = .live,
+        sessionDefaults: UserDefaults = .standard,
+        energy: EnergyMonitor? = nil
+    ) {
         self.sessionEffects = sessionEffects
         self.sessionDefaults = sessionDefaults
+        self.energy = energy ?? EnergyMonitor()
         airPodsPreferredID = UserDefaults.standard.string(forKey: Self.preferredAirPodsIDKey)
         let storedMode = UserDefaults.standard.string(forKey: Self.keepAwakeModeKey)
         keepAwakeMode = storedMode.flatMap(KeepAwakeMode.init(rawValue:)) ?? .both
@@ -928,11 +934,12 @@ final class SystemController: ObservableObject {
             }
             alert.informativeText = info
         }
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        let cancel = alert.addButton(withTitle: "Cancel")
         let off = alert.addButton(withTitle: "Turn Off Bluetooth")
         off.hasDestructiveAction = true
         alert.showsSuppressionButton = !fromLink
         alert.suppressionButton?.title = "Don't warn me again"
+        LinkRunner.configureCancelDefault(on: alert, cancelButton: cancel)
         return alert
     }
 
@@ -1318,9 +1325,10 @@ final class SystemController: ObservableObject {
         alert.alertStyle = .warning
         alert.messageText = fromLink ? "A link wants to empty the Trash" : "Empty the Trash?"
         alert.informativeText = "This permanently deletes every item in the Trash and cannot be undone."
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        let cancel = alert.addButton(withTitle: "Cancel")
         let emptyButton = alert.addButton(withTitle: "Empty Trash")
         emptyButton.hasDestructiveAction = true
+        LinkRunner.configureCancelDefault(on: alert, cancelButton: cancel)
         return alert
     }
 

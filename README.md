@@ -43,6 +43,32 @@ Extensions, on always means shown.
 Each control shows its own progress. Unrelated controls stay available.
 Failures remain visible until dismissed, retried, or resolved.
 
+## Energy
+
+The header shows how much power the Mac is drawing right now. On battery it
+reads in battery percent per hour. On a desktop, or plugged in, it reads in
+watts. Click it or press ⌘B to see where the power goes.
+
+- The bar splits the total into coding agents, apps, and everything else
+  (display, radios, and system work).
+- The list ranks agents and apps. Claude Code, Codex, Cursor Agent, OpenCode,
+  and Copilot CLI are recognized by name. The builds and tools an agent starts
+  count toward the agent, not the terminal or app that hosts it.
+- **Pause** stops an app for one minute, then lets it continue. Click again to
+  resume sooner. It stops the app and the helpers inside the app's own bundle.
+  Shells, command-line tools, and system services working for the app keep
+  running, and so does anything that was already suspended. **Quit** asks the
+  app to quit, so it can still offer to save. Terminal agents, and apps started
+  from a terminal, are listed without these buttons.
+- **Low Power Mode** is on the same page when the Mac supports it.
+
+The figures are estimates from the energy macOS bills to each process, and need
+Apple silicon. Toggle measures only while its panel is open, keeps no history,
+and sends nothing off the Mac. When the per-process estimates add up to more
+than the measured draw, they are scaled down to fit it. If Toggle exits while an
+app is paused, the app resumes the next time Toggle launches. Hide the reading under
+Settings → General.
+
 ## Temporary changes
 
 Use the arrow on Dark Mode, Desktop Icons, or Hidden Files to change the
@@ -75,6 +101,9 @@ clears the shortcut.
 | Escape | Go back or dismiss the panel |
 | ⌘1 and ⌘2 | Switch to Grid and List |
 | ⌘E | Edit favorites |
+| ⌘B | Open Battery or Energy |
+| Space, on a Battery or Energy row | Pause or resume the app |
+| Delete, on a Battery or Energy row | Quit the app |
 | ⌘, | Open Settings |
 | ⌘Q | Quit Toggle |
 

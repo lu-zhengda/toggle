@@ -3,10 +3,16 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
-    @State private var page: SettingsPage = .toggles
+    @State private var page: SettingsPage
     @State private var selectedID: ToggleID?
     @State private var showPreview = false
     @AppStorage(LinkRunner.enabledKey) private var linksEnabled = LinkRunner.defaultEnabled
+
+    init(controller: SystemController, panel: TogglePanelModel, initialPage: SettingsPage = .toggles) {
+        self.controller = controller
+        self.panel = panel
+        _page = State(initialValue: initialPage)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -337,6 +343,12 @@ struct SettingsView: View {
                     hairline
                     labeledRow(symbol: "keyboard", title: "Open Toggle") {
                         ShortcutRecorder(registration: .shared)
+                    }
+                    if controller.energy.isSupported {
+                        hairline
+                        labeledRow(symbol: controller.energy.symbol, title: controller.energy.title) {
+                            EnergySwitch(monitor: controller.energy)
+                        }
                     }
                     hairline
                     labeledRow(symbol: "link", title: "Links") {

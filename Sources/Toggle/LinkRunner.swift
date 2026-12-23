@@ -215,9 +215,16 @@ final class LinkRunner {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = confirmation.title
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        let cancel = alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: confirmation.action).hasDestructiveAction = true
+        configureCancelDefault(on: alert, cancelButton: cancel)
         return alert
+    }
+
+    static func configureCancelDefault(on alert: NSAlert, cancelButton: NSButton) {
+        cancelButton.keyEquivalent = "\r"
+        alert.layout()
+        alert.window.contentView?.addSubview(EscapeToCancelView(cancelButton: cancelButton))
     }
 
     private static func showConfirmation(_ confirmation: LinkConfirmation) -> Bool {
@@ -228,6 +235,33 @@ final class LinkRunner {
 
     private func fail(_ message: String, _ id: ToggleID) {
         controller.showFeedback(message, symbol: "exclamationmark.triangle.fill", isError: true, control: id)
+    }
+}
+
+/// Keeps Escape and Command-Period cancelling alerts where Cancel is the
+/// default button (`"\r"`), because AppKit drops the Escape equivalent once
+/// Cancel owns Return.
+@MainActor
+private final class EscapeToCancelView: NSView {
+    private weak var cancelButton: NSButton?
+
+    init(cancelButton: NSButton) {
+        self.cancelButton = cancelButton
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let isEscape = event.charactersIgnoringModifiers == "\u{1b}" && modifiers.isEmpty
+        let isCommandPeriod = event.charactersIgnoringModifiers == "." && modifiers == .command
+        if isEscape || isCommandPeriod, let cancelButton {
+            cancelButton.performClick(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 
