@@ -180,7 +180,11 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   is known to be gone. A lookup that fails (`ProcessLookup.unknown`) is neither:
   send nothing and keep the record.
 - **Pause stops the app's main process first** and touches no helper until that
-  process is seen stopped.
+  process is seen stopped. Look the process up again right before each signal,
+  after any save. Quit waits until a paused app is confirmed running again.
+- **The app list and the process table are read at different moments.** An app
+  entry may name or control a process only when `RunningAppInfo.started`
+  matches it, and Pause and Quit ask the app list again when they run.
 - Packaging requires `LSUIElement` true, the usage strings in `build-app.sh`'s
   Info.plist (`NSAppleEventsUsageDescription`, `NSBluetoothAlwaysUsageDescription`),
   and the Apple Events entitlement in `Toggle.entitlements`. Release builds use

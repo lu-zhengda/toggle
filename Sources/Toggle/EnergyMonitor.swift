@@ -13,7 +13,8 @@ struct EnergySource: Sendable {
     var path: @Sendable (pid_t) -> String?
     /// Returns whether the signal was delivered.
     var signal: @Sendable (pid_t, Int32) -> Bool
-    var quit: @MainActor @Sendable (pid_t) -> Bool
+    /// Returns false, and asks nothing, unless the app list still stands for that process.
+    var quit: @MainActor @Sendable (ProcessIdentity) -> Bool
     var icon: @MainActor @Sendable (pid_t) -> NSImage?
 
     static let live = EnergySource(
@@ -25,7 +26,7 @@ struct EnergySource: Sendable {
         state: { ProcessEnergy.state(of: $0) },
         path: { ProcessEnergy.path(of: $0) },
         signal: { kill($0, $1) == 0 },
-        quit: { NSRunningApplication(processIdentifier: $0)?.terminate() ?? false },
+        quit: { ProcessEnergy.quit($0) },
         icon: { NSRunningApplication(processIdentifier: $0)?.icon }
     )
 
@@ -207,9 +208,11 @@ final class EnergyMonitor: ObservableObject {
     func pause(_ consumer: EnergyConsumer, now: Date = Date()) {
         guard consumer.canControl, let app = consumer.app, paused[consumer.id] == nil else { return }
         let apps = source.apps()
+        guard let entry = eligible(app, in: apps) else { return }
+        defer { if !stranded.isEmpty { settleStranded() } }
         let family = PauseTargets.family(
             of: app,
-            bundlePath: apps.first { $0.pid == app.pid }?.bundlePath,
+            bundlePath: entry.bundlePath,
             in: source.processes(false),
             otherApps: Set(apps.filter { !$0.background && $0.pid != app.pid }.map(\.pid)),
             ownPID: getpid(),
@@ -225,7 +228,7 @@ final class EnergyMonitor: ObservableObject {
             savePaused()
         }
         record([app])
-        guard source.signal(app.pid, SIGSTOP) else {
+        guard stop(app) else {
             record([])
             return
         }
@@ -236,7 +239,7 @@ final class EnergyMonitor: ObservableObject {
         /// Anything already suspended is left alone, so resuming never wakes it.
         let helpers = family.dropFirst().filter { standing(of: $0) == .current(stopped: false) }
         record([app] + helpers)
-        let stopped = helpers.filter { standing(of: $0) == .current(stopped: false) && source.signal($0.pid, SIGSTOP) }
+        let stopped = helpers.filter(stop)
         if stopped != helpers { record([app] + stopped) }
         resumes[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.pauseSeconds), clock: .continuous)
@@ -271,12 +274,15 @@ final class EnergyMonitor: ObservableObject {
     }
 
     /// Asks the app to quit the way its own Quit command would, so it can still
-    /// offer to save. Nothing is sent if the pid now belongs to something else.
+    /// offer to save. A paused app is woken first, and nothing is asked until
+    /// that has worked and the app is seen running, because a frozen app cannot
+    /// answer. Nothing is sent if the pid now belongs to something else.
     func quit(_ consumer: EnergyConsumer) {
         guard consumer.canControl, let app = consumer.app else { return }
         resume(consumer.id)
-        guard case .current = standing(of: app) else { return }
-        _ = source.quit(app.pid)
+        guard paused[consumer.id] == nil, standing(of: app) == .current(stopped: false),
+              eligible(app, in: source.apps()) != nil else { return }
+        _ = source.quit(app)
     }
 
     func resumeAll() {
@@ -306,6 +312,27 @@ final class EnergyMonitor: ObservableObject {
 
     private func standing(of process: ProcessIdentity) -> ProcessStanding {
         ProcessStanding(source.state(process.pid), for: process)
+    }
+
+    /// The app list's entry for exactly this process, if it may still be paused
+    /// or quit. A row can be seconds old, so this is asked again at every action.
+    private func eligible(_ app: ProcessIdentity, in apps: [RunningAppInfo]) -> RunningAppInfo? {
+        apps.first { $0.describes(app) && $0.isControllable(ownPID: getpid()) }
+    }
+
+    /// Stops a process that is, at this moment, still itself and still running.
+    /// Returns whether a stop was sent to it. The check and the signal cannot be
+    /// one step, so if the pid changed hands in between, whatever holds it now
+    /// and is stopped was stopped by this, and is queued to be woken.
+    private func stop(_ process: ProcessIdentity) -> Bool {
+        guard standing(of: process) == .current(stopped: false), source.signal(process.pid, SIGSTOP) else {
+            return false
+        }
+        guard standing(of: process) == .gone else { return true }
+        if case .found(let state) = source.state(process.pid), state.stopped {
+            stranded.append(ProcessIdentity(pid: process.pid, started: state.started))
+        }
+        return false
     }
 
     /// Children wake before their parents, and only a process that is known to

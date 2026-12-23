@@ -25,12 +25,29 @@ struct ProcessSnapshot: Equatable, Sendable {
 }
 
 struct RunningAppInfo: Equatable, Sendable {
+    private static let protectedBundleIDs: Set<String> = ["com.apple.finder"]
+
     var pid: pid_t
     var name: String
     var bundleID: String?
     var regular: Bool
     var background: Bool
     var bundlePath: String?
+    /// When the process behind this entry started, once that process has been
+    /// seen running this app's executable. The app list and the process table
+    /// are read at different moments, so a pid alone does not prove the two
+    /// describe the same thing. Nil when it could not be checked, and for
+    /// background helpers, which never get a row of their own.
+    var started: UInt64?
+
+    /// Whether this entry describes exactly that process.
+    func describes(_ process: ProcessIdentity) -> Bool {
+        pid == process.pid && started == process.started
+    }
+
+    func isControllable(ownPID: pid_t) -> Bool {
+        regular && pid != ownPID && !(bundleID.map(Self.protectedBundleIDs.contains) ?? false)
+    }
 }
 
 /// Reads the kernel's per-process energy counters. They need no privileges for
@@ -110,9 +127,40 @@ enum ProcessEnergy {
                 bundleID: app.bundleIdentifier,
                 regular: app.activationPolicy == .regular,
                 background: app.activationPolicy == .prohibited,
-                bundlePath: app.bundleURL?.resolvingSymlinksInPath().path
+                bundlePath: app.bundleURL?.resolvingSymlinksInPath().path,
+                started: app.activationPolicy == .prohibited ? nil : verifiedStart(of: app)
             )
         }
+    }
+
+    /// The start time of the process behind an app entry, or nil unless that
+    /// process is running the app's own executable. The start time is read on
+    /// both sides of the path, so the path belongs to that very process.
+    @MainActor
+    static func verifiedStart(of app: NSRunningApplication) -> UInt64? {
+        let pid = app.processIdentifier
+        guard !app.isTerminated, let executable = app.executableURL?.resolvingSymlinksInPath().path,
+              case .found(let before) = state(of: pid), let running = path(of: pid),
+              isSameFile(running, executable),
+              case .found(let after) = state(of: pid), after.started == before.started else { return nil }
+        return before.started
+    }
+
+    /// Asks an app to quit, but only if its entry still stands for that process.
+    @MainActor
+    static func quit(_ process: ProcessIdentity) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: process.pid),
+              verifiedStart(of: app) == process.started else { return false }
+        return app.terminate()
+    }
+
+    /// Two spellings of one path still name one file.
+    private static func isSameFile(_ first: String, _ second: String) -> Bool {
+        if first == second { return true }
+        var one = stat()
+        var other = stat()
+        guard stat(first, &one) == 0, stat(second, &other) == 0 else { return false }
+        return one.st_dev == other.st_dev && one.st_ino == other.st_ino
     }
 
     private static func allPIDs() -> [pid_t] {

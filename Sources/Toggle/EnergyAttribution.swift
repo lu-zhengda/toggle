@@ -41,7 +41,6 @@ struct EnergyTally: Equatable, Sendable {
 
 enum EnergyAttribution {
     private static let chainLimit = 32
-    private static let protectedBundleIDs: Set<String> = ["com.apple.finder"]
 
     static func tally(from earlier: ProcessSnapshot, to later: ProcessSnapshot, apps: [RunningAppInfo]) -> EnergyTally {
         let appsByPID = Dictionary(apps.map { ($0.pid, $0) }) { first, _ in first }
@@ -113,17 +112,16 @@ enum EnergyAttribution {
             case .agent(let name):
                 report.consumers.append(EnergyConsumer(id: "agent:\(name)", kind: .agent, name: name, watts: watts))
             case .app(let identity):
-                guard let app = appsByPID[identity.pid], let root = latest.samples[identity.pid],
-                      root.started == identity.started else {
+                guard let app = appsByPID[identity.pid], names(app, identity),
+                      let root = latest.samples[identity.pid], root.started == identity.started else {
                     system += watts
                     continue
                 }
                 let isAgent = app.bundleID.map(AgentCatalog.bundleIDs.contains) ?? false
-                let protected = app.bundleID.map(protectedBundleIDs.contains) ?? false
                 report.consumers.append(EnergyConsumer(
                     id: EnergyConsumer.appID(identity), kind: isAgent ? .agent : .app, name: app.name, watts: watts,
                     app: identity,
-                    canControl: app.regular && !protected && identity.pid != ownPID && !root.terminal
+                    canControl: app.describes(identity) && app.isControllable(ownPID: ownPID) && !root.terminal
                 ))
             }
         }
@@ -156,12 +154,20 @@ enum EnergyAttribution {
         } else if let sample = snapshot.samples[pid] {
             let candidates = [sample.responsible] + chain.map(\.pid)
             if let app = candidates.lazy.compactMap({ apps[$0] }).first(where: { !$0.background }),
-               let root = snapshot.samples[app.pid] {
+               let root = snapshot.samples[app.pid],
+               names(app, ProcessIdentity(pid: app.pid, started: root.started)) {
                 owner = .app(ProcessIdentity(pid: app.pid, started: root.started))
             }
         }
         known[pid] = owner
         return owner
+    }
+
+    /// An app entry whose process was checked must be about this very process,
+    /// or its name would be put on whatever took over the pid. An entry that
+    /// could not be checked still names the row, but the row gets no controls.
+    private static func names(_ app: RunningAppInfo, _ process: ProcessIdentity) -> Bool {
+        app.started == nil || app.describes(process)
     }
 
     private static func ancestry(of pid: pid_t, in snapshot: ProcessSnapshot) -> [ProcessSample] {
