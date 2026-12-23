@@ -21,6 +21,7 @@ struct ContentView: View {
     @State private var menu = DropdownInteraction()
     @State private var editing = false
     @State private var sceneRoute: ScenePanelRoute?
+    @State private var energy = EnergyNavigation()
     @State private var highlight = 0
     @State private var measurement = PanelMeasurement()
     @State private var panelSize = PanelSizeKey.defaultValue
@@ -39,6 +40,11 @@ struct ContentView: View {
                 FavoritesEditor(panel: panel, availability: controller.toggleAvailability)
             } else if let route = sceneRoute {
                 sceneView(route)
+            } else if energy.isOpen {
+                EnergyPage(
+                    controller: controller, monitor: controller.energy,
+                    isInteractive: isInteractive, focused: energy.target, onBack: closeEnergy
+                )
             } else if let id = standaloneOptions {
                 choices(for: id)
             } else {
@@ -83,16 +89,18 @@ struct ContentView: View {
             if isInteractive {
                 PanelWindowSizer(size: panelSize)
                 PanelCorners()
+                EnergyPresence(monitor: controller.energy)
                 PanelOpenNotifier(
                     onOpen: {
                         panel.notePanelOpened()
                         panelFocused = true
+                        controller.energy.setVisible(true)
                         guard PanelRefreshPolicy.shouldRefresh(.becameVisible, isInteractive: true) else { return }
                         controller.refresh()
                     },
-                    onClose: { panel.notePanelClosed(); resetNavigation() },
+                    onClose: { panel.notePanelClosed(); resetNavigation(); controller.energy.setVisible(false) },
                     onResignKey: { panel.notePanelResignedKey() },
-                    onHidden: { panel.notePanelHidden(); resetNavigation() },
+                    onHidden: { panel.notePanelHidden(); resetNavigation(); controller.energy.setVisible(false) },
                     onOccluded: { panel.notePanelOccluded() }
                 )
             }
@@ -122,6 +130,7 @@ struct ContentView: View {
         .onAppear {
             guard PanelRefreshPolicy.shouldRefresh(.appeared, isInteractive: isInteractive) else { return }
             controller.refresh()
+            controller.energy.setVisible(true)
             panelFocused = true
         }
         .onChange(of: panel.viewMode) { _, _ in
@@ -149,6 +158,7 @@ struct ContentView: View {
                 .padding(.horizontal, 4)
             viewSwitch
             Spacer(minLength: 8)
+            EnergyChip(monitor: controller.energy, interactive: isInteractive, action: openEnergy)
             ForEach(HeaderAction.allCases, id: \.self) { action in
                 headerButton(action)
             }
@@ -328,10 +338,22 @@ struct ContentView: View {
         panelFocused = true
     }
 
+    private func openEnergy() {
+        resetNavigation()
+        energy.isOpen = true
+        panelFocused = true
+    }
+
+    private func closeEnergy() {
+        energy = EnergyNavigation()
+        panelFocused = true
+    }
+
     private func resetNavigation() {
         menu = DropdownInteraction()
         editing = false
         sceneRoute = nil
+        energy = EnergyNavigation()
         current = nil
         preferredColumn = nil
         highlight = 0
@@ -340,6 +362,7 @@ struct ContentView: View {
     private func openSceneRoute(_ route: ScenePanelRoute) {
         menu = DropdownInteraction()
         editing = false
+        energy = EnergyNavigation()
         sceneRoute = route
     }
 
@@ -432,6 +455,9 @@ struct ContentView: View {
             return .handled
         }
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        if energy.isOpen {
+            return energy.handle(press.key, controller: controller) ? .handled : .ignored
+        }
         if menu.expandedID == nil, let number = Int(press.characters), number > 0,
            panel.state.favorites.indices.contains(number - 1) {
             let id = panel.state.favorites[number - 1]

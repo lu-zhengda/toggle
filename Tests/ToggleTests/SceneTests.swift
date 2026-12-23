@@ -531,6 +531,140 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(reloaded.scenes.map(\.id), ToggleScene.starters.map(\.id))
     }
 
+    // MARK: - Links
+
+    private struct LinkRig {
+        let fixture: SceneFixture
+        let scenes: SceneController
+        let controller: SystemController
+        let runner: LinkRunner
+
+        @MainActor
+        func run(_ text: String) async throws {
+            await runner.run(try XCTUnwrap(URL(string: text)))
+            XCTAssertTrue(controller.busyActions.isEmpty)
+        }
+    }
+
+    /// Links and scenes read and write one shared fake system.
+    private func makeLinkRig() throws -> LinkRig {
+        let fixture = SceneFixture()
+        let defaults = try freshDefaults()
+        defaults.set(true, forKey: LinkRunner.enabledKey)
+        let settings: [ToggleID: SceneSettingKey] = [
+            .darkMode: .darkMode, .hiddenFiles: .hiddenFiles, .hideDesktopIcons: .hideDesktopIcons,
+        ]
+        let shared = fixture.effects
+        let controller = SystemController(
+            sessionEffects: SessionEffects(
+                read: { id in
+                    guard let key = settings[id] else { return nil }
+                    return await shared.read(key)?.boolValue
+                },
+                write: { id, value in
+                    guard let key = settings[id] else { return false }
+                    return await shared.write(key, .bool(value), true)
+                },
+                power: { PowerAssertion(types: []) }
+            ),
+            sessionDefaults: defaults,
+            energy: EnergyMonitor(source: .inert, defaults: defaults)
+        )
+        let scenes = SceneController(effects: fixture.effects, defaults: defaults)
+        func isOn(_ key: SceneSettingKey) -> @Sendable () -> Bool {
+            { DispatchQueue.main.sync { MainActor.assumeIsolated { fixture.values[key] == .bool(true) } } }
+        }
+        let dark = isOn(.darkMode), hiddenFiles = isOn(.hiddenFiles), noIcons = isOn(.hideDesktopIcons)
+        let runner = LinkRunner(controller: controller, scenes: scenes, defaults: defaults, probes: [
+            RefreshProbe(key: "darkMode") { .darkMode(dark()) },
+            RefreshProbe(key: "hiddenFiles") { .hiddenFiles(hiddenFiles()) },
+            RefreshProbe(key: "desktopIcons") { .desktopIconsVisible(!noIcons()) },
+        ])
+        return LinkRig(fixture: fixture, scenes: scenes, controller: controller, runner: runner)
+    }
+
+    func testLinkWaitsUntilASceneFinishesApplyingOrRestoring() async throws {
+        let rig = try makeLinkRig()
+        rig.fixture.writeDelay = 40_000_000
+        let focus = try XCTUnwrap(rig.scenes.scene(withID: "builtin.focus"))
+
+        let applying = Task { await rig.scenes.activate(focus) }
+        while !rig.scenes.isBusy { await Task.yield() }
+        try await rig.run("toggle://dark-mode/on")
+        await applying.value
+        XCTAssertEqual(rig.fixture.writes.filter { $0.0 == .darkMode }.count, 1)
+        XCTAssertEqual(rig.fixture.values[.darkMode], .bool(true))
+
+        let restoring = Task { await rig.scenes.restoreActive() }
+        while !rig.scenes.isBusy { await Task.yield() }
+        try await rig.run("toggle://dark-mode/on")
+        await restoring.value
+        XCTAssertNil(rig.scenes.active)
+        XCTAssertEqual(rig.fixture.values[.darkMode], .bool(true), "the link asked for Dark Mode after the scene ended")
+        XCTAssertTrue(rig.controller.failures.isEmpty)
+    }
+
+    func testLinkDuringAnActiveSceneCountsAsAManualOverride() async throws {
+        let rig = try makeLinkRig()
+        let focus = try XCTUnwrap(rig.scenes.scene(withID: "builtin.focus"))
+        await rig.scenes.activate(focus)
+        try await rig.run("toggle://dark-mode/off")
+        XCTAssertEqual(rig.fixture.values[.darkMode], .bool(false))
+        XCTAssertNotNil(rig.scenes.active)
+
+        let before = rig.fixture.writes.count
+        await rig.scenes.restoreActive()
+        XCTAssertNil(rig.scenes.active)
+        XCTAssertFalse(rig.fixture.writes.dropFirst(before).contains { $0.0 == .darkMode })
+        XCTAssertEqual(rig.fixture.values[.mute], .bool(false))
+        XCTAssertEqual(rig.fixture.values[.airDrop], .string("Contacts Only"))
+    }
+
+    func testTimedLinkCannotStartATimerOnASettingASceneHolds() async throws {
+        let rig = try makeLinkRig()
+        defer { rig.controller.setKeepAwake(false) }
+        for (sceneID, link, id) in [
+            ("builtin.focus", "toggle://dark-mode/off?minutes=30", ToggleID.darkMode),
+            ("builtin.share", "toggle://presentation/on?minutes=30", .presentation),
+        ] {
+            let scene = try XCTUnwrap(rig.scenes.scene(withID: sceneID))
+            await rig.scenes.activate(scene, minutes: 60)
+            let end = rig.scenes.active?.end
+            let writes = rig.fixture.writes.count
+            try await rig.run(link)
+            XCTAssertEqual(rig.controller.failures.last?.message, "End \(scene.name) first.")
+            XCTAssertEqual(rig.controller.failures.last?.control, id)
+            XCTAssertTrue(rig.controller.temporary.isEmpty)
+            XCTAssertEqual(rig.fixture.writes.count, writes)
+
+            try await rig.run("toggle://keep-awake/on?minutes=5")
+            XCTAssertNotNil(rig.controller.keepAwakeUntil)
+            XCTAssertEqual(rig.scenes.active?.end, end)
+            await rig.scenes.restoreActive()
+            XCTAssertTrue(rig.controller.keepAwake)
+        }
+
+        try await rig.run("toggle://dark-mode/on?minutes=30")
+        XCTAssertNotNil(rig.controller.temporary[.darkMode])
+        let focus = try XCTUnwrap(rig.scenes.scene(withID: "builtin.focus"))
+        await rig.scenes.activate(focus, temporaryConflicts: Set(rig.controller.temporary.keys))
+        XCTAssertNil(rig.scenes.active)
+        XCTAssertEqual(rig.scenes.feedback?.message, "End Dark Mode timer first.")
+    }
+
+    func testNoLinkReachesAScene() throws {
+        for text in [
+            "toggle://scene", "toggle://scenes", "toggle://scenes/focus", "toggle://scene/focus/on",
+            "toggle://share", "toggle://focus/on", "toggle://night?minutes=30", "toggle://builtin.focus",
+        ] {
+            XCTAssertNil(ToggleLink(url: try XCTUnwrap(URL(string: text))), text)
+        }
+        for scene in ToggleScene.starters {
+            XCTAssertNil(ToggleID.linked(scene.name))
+            XCTAssertNil(ToggleID.linked(scene.id))
+        }
+    }
+
     func testPreferenceBoolParserHandlesMissingTypesAndInvalidText() {
         XCTAssertEqual(LiveSceneBridge.parseBoolPreference(nil, defaultValue: true), true)
         XCTAssertEqual(LiveSceneBridge.parseBoolPreference(nil, defaultValue: false), false)

@@ -56,6 +56,32 @@ expires, on quit, or after an unexpected exit — restores only what the scene
 changed and leaves any manual overrides untouched. Scene Keep Awake uses its
 own power assertion so standalone Keep Awake stays intact.
 
+## Energy
+
+The header shows how much power the Mac is drawing right now. On battery it
+reads in battery percent per hour. On a desktop, or plugged in, it reads in
+watts. Click it or press ⌘B to see where the power goes.
+
+- The bar splits the total into coding agents, apps, and everything else
+  (display, radios, and system work).
+- The list ranks agents and apps. Claude Code, Codex, Cursor Agent, OpenCode,
+  and Copilot CLI are recognized by name. The builds and tools an agent starts
+  count toward the agent, not the terminal or app that hosts it.
+- **Pause** stops an app for one minute, then lets it continue. Click again to
+  resume sooner. It stops the app and the helpers inside the app's own bundle.
+  Shells, command-line tools, and system services working for the app keep
+  running, and so does anything that was already suspended. **Quit** asks the
+  app to quit, so it can still offer to save. Terminal agents, and apps started
+  from a terminal, are listed without these buttons.
+- **Low Power Mode** is on the same page when the Mac supports it.
+
+The figures are estimates from the energy macOS bills to each process, and need
+Apple silicon. Toggle measures only while its panel is open, keeps no history,
+and sends nothing off the Mac. When the per-process estimates add up to more
+than the measured draw, they are scaled down to fit it. If Toggle exits while an
+app is paused, the app resumes the next time Toggle launches. Hide the reading under
+Settings → General.
+
 ## Temporary changes
 
 Use the arrow on Dark Mode, Desktop Icons, or Hidden Files to change the
@@ -88,8 +114,49 @@ clears the shortcut.
 | Escape | Go back or dismiss the panel |
 | ⌘1 and ⌘2 | Switch to Grid and List |
 | ⌘E | Edit favorites |
+| ⌘B | Open Battery or Energy |
+| Space, on a Battery or Energy row | Pause or resume the app |
+| Delete, on a Battery or Energy row | Quit the app |
 | ⌘, | Open Settings |
 | ⌘Q | Quit Toggle |
+
+## Links
+
+Links are off by default. Enable **Settings → General → Links**, then
+right-click a control and choose **Copy Link**. Use the link in Shortcuts,
+Raycast, a Stream Deck button or a script to run the control without opening
+the panel. Once enabled, any app or website that opens a `toggle://` URL
+can request a change.
+
+```sh
+open -g "toggle://dark-mode"                   # the same as a click
+open -g "toggle://wifi/off"                    # does nothing if Wi-Fi is already off
+open -g "toggle://keep-awake/on?minutes=90"    # stay awake for 90 minutes
+open -g "toggle://hidden-files/on?minutes=15"  # show hidden files, restore after 15 minutes
+open -g "toggle://presentation/on?minutes=60"
+open -g "toggle://airdrop/everyone"
+open -g "toggle://lock-screen"
+```
+
+A link is `toggle://<control>/<state>?minutes=<n>`. State and minutes are optional except for Presentation.
+
+| Part | Values |
+| --- | --- |
+| Control | `wifi`, `bluetooth`, `airdrop`, `airpods`, `dark-mode`, `night-shift`, `true-tone`, `mute`, `keep-awake`, `low-power-mode`, `do-not-disturb`, `stage-manager`, `desktop-icons`, `hidden-files`, `file-extensions`, `dock-auto-hide`, `presentation`, `screen-saver`, `lock-screen`, `sleep-display`, `sleep-now`, `clear-clipboard`, `eject-all-disks`, `empty-trash` |
+| State | `on`, `off`, or `toggle`. AirDrop also takes `contacts` and `everyone`. Actions and Do Not Disturb take no state. Presentation takes `on` with minutes, or `off`. |
+| Minutes | 1 to 1440, with `keep-awake/on`, `presentation/on`, and `on` or `off` for `dark-mode`, `desktop-icons`, and `hidden-files` |
+
+Toggle reads the control from macOS before it acts, so `on` and `off` are safe
+to repeat. Toggle asks first for Wi-Fi, AirDrop, Low Power Mode, Bluetooth off
+and all one-shot actions such as Lock Screen, Clear Clipboard and Empty Trash.
+Other links can run without confirmation.
+
+Toggle accepts up to 16 links at a time and processes them in order. Cancelling
+a link prompt drops queued links and pauses new ones until links stay quiet for
+a few seconds. Toggle reports overflow, unknown links and failed changes in the
+panel. If a timer failed to restore a setting, retry the restore before starting
+another timer for it. Toggle refuses a timed link while a scene holds the same
+setting. Links cannot start or end scenes.
 
 ## Install
 

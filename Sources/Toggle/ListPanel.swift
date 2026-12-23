@@ -128,7 +128,10 @@ struct ListPanel: View {
             .padding(.vertical, 4)
             .opacity(enabled ? 1 : 0.5)
             .panelFocus(focused == .tile(id) && !expanded)
-            .contextMenu { FavoriteCommands(panel: panel, id: id) }
+            .contextMenu {
+                FavoriteCommands(panel: panel, id: id)
+                LinkCommands(id: id)
+            }
             if expanded {
                 PanelOptions(id: id, options: options, highlight: highlight, onPick: onPick)
                     .disabled(!isInteractive || blocked)
@@ -178,7 +181,7 @@ struct ListPanel: View {
 }
 
 /// A compact, flat switch keeps the same contrast in the popover and preview.
-private struct PanelSwitchStyle: ToggleStyle {
+struct PanelSwitchStyle: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var enabled

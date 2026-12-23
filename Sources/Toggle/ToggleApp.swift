@@ -27,12 +27,23 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
         controller?.refresh()
     })
     private var keyboardPanel: KeyboardPanel?
-    private var recovery: Task<Void, Never>?
-    private var sceneRecovery: Task<Void, Never>?
+    private lazy var links = LinkRunner(controller: controller, scenes: scenes)
+    private lazy var recovery = Task { [controller] in await controller.recoverSessions() }
+    private lazy var sceneRecovery = Task { [scenes] in await scenes.recoverScene() }
+    private lazy var restored = Task { [recovery, sceneRecovery] in
+        await recovery.value
+        await sceneRecovery.value
+    }
+
+    /// A link can launch the app, so it may arrive before launch finishes. It waits
+    /// for interrupted timers and scenes to be restored before it changes anything.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { links.open(url, after: restored) }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        recovery = Task { [controller] in await controller.recoverSessions() }
-        sceneRecovery = Task { [scenes] in await scenes.recoverScene() }
+        _ = restored
+        controller.energy.recover()
         scenes.startClockObservers()
         ShortcutRegistration.shared.start { [weak self] in self?.toggleKeyboardPanel() }
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -51,8 +62,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard controller.hasPendingSessions || scenes.hasPendingScene else { return .terminateNow }
         Task {
-            await recovery?.value
-            await sceneRecovery?.value
+            await restored.value
             await controller.finishSessions()
             await scenes.finishForTermination()
             sender.reply(toApplicationShouldTerminate: true)
@@ -62,6 +72,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         scenes.stopClockObservers()
+        controller.energy.resumeAll()
         ShortcutRegistration.shared.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
