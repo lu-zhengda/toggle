@@ -121,7 +121,7 @@ enum EnergyAttribution {
                 let isAgent = app.bundleID.map(AgentCatalog.bundleIDs.contains) ?? false
                 let protected = app.bundleID.map(protectedBundleIDs.contains) ?? false
                 report.consumers.append(EnergyConsumer(
-                    id: "app:\(identity.pid)", kind: isAgent ? .agent : .app, name: app.name, watts: watts,
+                    id: EnergyConsumer.appID(identity), kind: isAgent ? .agent : .app, name: app.name, watts: watts,
                     app: identity,
                     canControl: app.regular && !protected && identity.pid != ownPID && !root.terminal
                 ))

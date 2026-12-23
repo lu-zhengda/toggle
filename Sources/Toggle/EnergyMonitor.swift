@@ -9,7 +9,7 @@ struct EnergySource: Sendable {
     /// The argument says whether the energy counters are wanted.
     var processes: @Sendable (Bool) -> ProcessSnapshot
     var apps: @MainActor @Sendable () -> [RunningAppInfo]
-    var state: @Sendable (pid_t) -> ProcessState?
+    var state: @Sendable (pid_t) -> ProcessLookup
     var path: @Sendable (pid_t) -> String?
     /// Returns whether the signal was delivered.
     var signal: @Sendable (pid_t, Int32) -> Bool
@@ -36,7 +36,7 @@ struct EnergySource: Sendable {
         power: { PowerReading() },
         processes: { _ in ProcessSnapshot(time: 0, samples: [:]) },
         apps: { [] },
-        state: { _ in nil },
+        state: { _ in .gone },
         path: { _ in nil },
         signal: { _, _ in false },
         quit: { _ in false },
@@ -158,6 +158,7 @@ final class EnergyMonitor: ObservableObject {
         let read = Task.detached { () -> (PowerReading, ProcessSnapshot, EnergyTally?)? in
             guard !Task.isCancelled else { return nil }
             let power = source.power()
+            guard !Task.isCancelled else { return nil }
             let snapshot = source.processes(true)
             guard !Task.isCancelled else { return nil }
             let tally = previous.map { EnergyAttribution.tally(from: $0, to: snapshot, apps: apps) }
@@ -183,7 +184,7 @@ final class EnergyMonitor: ObservableObject {
             apps: apps,
             ownPID: getpid()
         )
-        for (id, pause) in paused where !pause.processes.contains(where: isCurrent) {
+        for (id, pause) in paused where pause.processes.allSatisfy({ standing(of: $0) == .gone }) {
             resume(id)
         }
         refreshRows()
@@ -200,6 +201,9 @@ final class EnergyMonitor: ObservableObject {
     /// Stops an app and the helpers from its own bundle for a minute, then lets
     /// them continue. The targets come from a fresh look at the process tree and
     /// never from the report, which is older and counts far more than the app.
+    /// The app itself goes first, and no helper is touched until the app is
+    /// seen stopped, so a failure can never leave helpers frozen under a
+    /// running app.
     func pause(_ consumer: EnergyConsumer, now: Date = Date()) {
         guard consumer.canControl, let app = consumer.app, paused[consumer.id] == nil else { return }
         let apps = source.apps()
@@ -211,22 +215,29 @@ final class EnergyMonitor: ObservableObject {
             ownPID: getpid(),
             path: source.path
         )
-        /// Anything already suspended is left alone, so resuming never wakes it.
-        let targets = family.filter { source.state($0.pid) == ProcessState(started: $0.started, stopped: false) }
-        guard !targets.isEmpty else { return }
+        /// An app that is already suspended, or cannot be looked up, is not ours to pause.
+        guard family.first == app, standing(of: app) == .current(stopped: false) else { return }
         let id = consumer.id
-        paused[id] = PausedConsumer(
-            consumer: consumer, processes: targets, until: now.addingTimeInterval(Self.pauseSeconds)
-        )
-        savePaused()
-        let stopped = targets.filter { isCurrent($0) && source.signal($0.pid, SIGSTOP) }
-        if stopped != targets {
-            paused[id] = stopped.isEmpty ? nil : paused[id].map {
-                PausedConsumer(consumer: $0.consumer, processes: stopped, until: $0.until)
-            }
+        let until = now.addingTimeInterval(Self.pauseSeconds)
+        func record(_ processes: [ProcessIdentity]) {
+            paused[id] = processes.isEmpty
+                ? nil : PausedConsumer(consumer: consumer, processes: processes, until: until)
             savePaused()
         }
-        guard !stopped.isEmpty else { return }
+        record([app])
+        guard source.signal(app.pid, SIGSTOP) else {
+            record([])
+            return
+        }
+        guard standing(of: app) == .current(stopped: true) else {
+            resume(id)
+            return
+        }
+        /// Anything already suspended is left alone, so resuming never wakes it.
+        let helpers = family.dropFirst().filter { standing(of: $0) == .current(stopped: false) }
+        record([app] + helpers)
+        let stopped = helpers.filter { standing(of: $0) == .current(stopped: false) && source.signal($0.pid, SIGSTOP) }
+        if stopped != helpers { record([app] + stopped) }
         resumes[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.pauseSeconds), clock: .continuous)
             guard !Task.isCancelled else { return }
@@ -264,7 +275,7 @@ final class EnergyMonitor: ObservableObject {
     func quit(_ consumer: EnergyConsumer) {
         guard consumer.canControl, let app = consumer.app else { return }
         resume(consumer.id)
-        guard isCurrent(app) else { return }
+        guard case .current = standing(of: app) else { return }
         _ = source.quit(app.pid)
     }
 
@@ -293,18 +304,22 @@ final class EnergyMonitor: ObservableObject {
         }
     }
 
-    private func isCurrent(_ process: ProcessIdentity) -> Bool {
-        source.state(process.pid)?.started == process.started
+    private func standing(of process: ProcessIdentity) -> ProcessStanding {
+        ProcessStanding(source.state(process.pid), for: process)
     }
 
-    /// Children wake before their parents, and only if the process is still the
-    /// one that was paused. Returns what is still stopped, in the order given.
+    /// Children wake before their parents, and only a process that is known to
+    /// be the one that was paused is signalled. A process leaves the list only
+    /// when it is seen running or is known to be gone. One that cannot be
+    /// looked up stays, untouched, for the next try. Returns what is left, in
+    /// the order given.
     private func wake(_ processes: [ProcessIdentity]) -> [ProcessIdentity] {
         var left: [ProcessIdentity] = []
-        for process in processes.reversed() where isCurrent(process) {
-            let sent = source.signal(process.pid, SIGCONT)
-            if !sent || source.state(process.pid) == ProcessState(started: process.started, stopped: true) {
-                left.append(process)
+        for process in processes.reversed() {
+            if case .current = standing(of: process) { _ = source.signal(process.pid, SIGCONT) }
+            switch standing(of: process) {
+            case .gone, .current(stopped: false): continue
+            case .unknown, .current(stopped: true): left.append(process)
             }
         }
         return left.reversed()

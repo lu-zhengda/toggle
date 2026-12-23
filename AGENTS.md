@@ -175,8 +175,12 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   descendants that run from its bundle, with no terminal, no other app, and no
   agent command. A process that is already stopped is left alone.
 - **A pid is not an identity.** Check the start time (`ProcessIdentity`) right
-  before every `SIGSTOP`, `SIGCONT`, and quit. A pause leaves the saved record
-  only when the process is seen running again or is gone.
+  before every `SIGSTOP`, `SIGCONT`, and quit, and keep it in the row id. A
+  pause leaves the saved record only when the process is seen running again or
+  is known to be gone. A lookup that fails (`ProcessLookup.unknown`) is neither:
+  send nothing and keep the record.
+- **Pause stops the app's main process first** and touches no helper until that
+  process is seen stopped.
 - Packaging requires `LSUIElement` true, the usage strings in `build-app.sh`'s
   Info.plist (`NSAppleEventsUsageDescription`, `NSBluetoothAlwaysUsageDescription`),
   and the Apple Events entitlement in `Toggle.entitlements`. Release builds use

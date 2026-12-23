@@ -73,8 +73,15 @@ enum ProcessEnergy {
         return ProcessSnapshot(time: ProcessInfo.processInfo.systemUptime, samples: samples, stamp: stamp)
     }
 
-    static func state(of pid: pid_t) -> ProcessState? {
-        info(of: pid).map { ProcessState(started: startStamp($0), stopped: $0.pbi_status == stoppedStatus) }
+    /// Only "no such process" counts as gone. Any other failure leaves the answer open.
+    static func state(of pid: pid_t) -> ProcessLookup {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size {
+            return .found(ProcessState(started: startStamp(info), stopped: info.pbi_status == stoppedStatus))
+        }
+        if errno == ESRCH { return .gone }
+        return kill(pid, 0) == -1 && errno == ESRCH ? .gone : .unknown
     }
 
     static func path(of pid: pid_t) -> String? {

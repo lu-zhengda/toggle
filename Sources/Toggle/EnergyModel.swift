@@ -93,6 +93,30 @@ struct ProcessState: Equatable, Sendable {
     var stopped: Bool
 }
 
+/// What one look at a pid found. A look that failed proves nothing, so it is
+/// kept apart from a process that is known to have exited.
+enum ProcessLookup: Equatable, Sendable {
+    case found(ProcessState)
+    case gone
+    case unknown
+}
+
+/// Where a remembered process stands now.
+enum ProcessStanding: Equatable, Sendable {
+    case current(stopped: Bool)
+    /// It exited, or its pid now belongs to something else.
+    case gone
+    case unknown
+
+    init(_ lookup: ProcessLookup, for process: ProcessIdentity) {
+        switch lookup {
+        case .found(let state) where state.started == process.started: self = .current(stopped: state.stopped)
+        case .found, .gone: self = .gone
+        case .unknown: self = .unknown
+        }
+    }
+}
+
 struct EnergyConsumer: Identifiable, Equatable, Sendable {
     enum Kind: String, Sendable {
         case agent
@@ -106,6 +130,12 @@ struct EnergyConsumer: Identifiable, Equatable, Sendable {
     /// The app's main process. Pause and quit act only while it is still this one.
     var app: ProcessIdentity?
     var canControl = false
+
+    /// The start time is part of the name, so a pid handed to another app is a
+    /// different row and neither focus nor a pause carries over to it.
+    static func appID(_ app: ProcessIdentity) -> String {
+        "app:\(app.pid):\(app.started)"
+    }
 }
 
 struct EnergyReport: Equatable, Sendable {

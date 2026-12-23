@@ -134,12 +134,12 @@ final class EnergyTests: XCTestCase {
         XCTAssertFalse(agent.canControl)
         XCTAssertNil(agent.app)
 
-        let terminal = try XCTUnwrap(report.consumers.first { $0.id == "app:100" })
+        let terminal = try XCTUnwrap(report.consumers.first { $0.id == appID(100) })
         XCTAssertEqual(terminal.app, ProcessIdentity(pid: 100, started: 7))
         XCTAssertEqual(terminal.watts, 2, accuracy: 0.001)
         XCTAssertTrue(terminal.canControl)
 
-        let browser = try XCTUnwrap(report.consumers.first { $0.id == "app:200" })
+        let browser = try XCTUnwrap(report.consumers.first { $0.id == appID(200) })
         XCTAssertEqual(browser.watts, 3, accuracy: 0.001, "a service macOS started for it still counts")
 
         XCTAssertEqual(report.agentWatts, 5, accuracy: 0.001)
@@ -158,16 +158,16 @@ final class EnergyTests: XCTestCase {
         func consumer(_ id: String) throws -> EnergyConsumer {
             try XCTUnwrap(report.consumers.first { $0.id == id }, id)
         }
-        XCTAssertTrue(try consumer("app:100").canControl)
-        XCTAssertFalse(try consumer("app:200").canControl, "run from a terminal, so a shell is watching it")
-        XCTAssertFalse(try consumer("app:500").canControl, "Finder")
-        XCTAssertFalse(try consumer("app:900").canControl, "Toggle itself")
-        XCTAssertFalse(try consumer("app:600").canControl, "menu bar app")
-        XCTAssertEqual(try consumer("app:700").kind, .agent, "an assistant app counts as an agent")
-        XCTAssertTrue(try consumer("app:700").canControl)
-        XCTAssertNil(report.consumers.first { $0.id == "app:400" }, "background helpers are system")
-        XCTAssertEqual(try consumer("app:800").name, "Codex", "an app is never mistaken for a command")
-        XCTAssertNotNil(try consumer("app:800").app)
+        XCTAssertTrue(try consumer(appID(100)).canControl)
+        XCTAssertFalse(try consumer(appID(200)).canControl, "run from a terminal, so a shell is watching it")
+        XCTAssertFalse(try consumer(appID(500)).canControl, "Finder")
+        XCTAssertFalse(try consumer(appID(900)).canControl, "Toggle itself")
+        XCTAssertFalse(try consumer(appID(600)).canControl, "menu bar app")
+        XCTAssertEqual(try consumer(appID(700)).kind, .agent, "an assistant app counts as an agent")
+        XCTAssertTrue(try consumer(appID(700)).canControl)
+        XCTAssertNil(report.consumers.first { $0.id == appID(400) }, "background helpers are system")
+        XCTAssertEqual(try consumer(appID(800)).name, "Codex", "an app is never mistaken for a command")
+        XCTAssertNotNil(try consumer(appID(800)).app)
     }
 
     func testNewAndReplacedProcessesCountInFull() throws {
@@ -178,7 +178,7 @@ final class EnergyTests: XCTestCase {
         let report = EnergyAttribution.report(
             power: desktop(watts: 30), history: [earlier, snapshot(at: 2, energy: 2)], apps: apps, ownPID: 900
         )
-        let browser = try XCTUnwrap(report.consumers.first { $0.id == "app:200" })
+        let browser = try XCTUnwrap(report.consumers.first { $0.id == appID(200) })
         XCTAssertEqual(browser.watts, 3, accuracy: 0.001)
     }
 
@@ -193,7 +193,7 @@ final class EnergyTests: XCTestCase {
         let report = EnergyAttribution.report(
             power: desktop(watts: 30), history: [earlier, later], apps: apps, ownPID: 900
         )
-        let browser = try XCTUnwrap(report.consumers.first { $0.id == "app:200" })
+        let browser = try XCTUnwrap(report.consumers.first { $0.id == appID(200) })
         XCTAssertEqual(browser.watts, 1, accuracy: 0.001, "only the process with a reading on both sides counts")
 
         later.samples[220]?.started = 150
@@ -201,7 +201,7 @@ final class EnergyTests: XCTestCase {
             power: desktop(watts: 600), history: [earlier, later], apps: apps, ownPID: 900
         )
         XCTAssertEqual(
-            try XCTUnwrap(fresh.consumers.first { $0.id == "app:200" }).watts, 251, accuracy: 0.001,
+            try XCTUnwrap(fresh.consumers.first { $0.id == appID(200) }).watts, 251, accuracy: 0.001,
             "a process born inside the interval spent all of its energy there"
         )
 
@@ -360,16 +360,59 @@ final class EnergyTests: XCTestCase {
         monitor.pointer = { _ in NSPoint(x: 5, y: 5) }
         await monitor.sample()
         await monitor.sample()
-        XCTAssertEqual(monitor.rows.map(\.id), ["app:200", "app:100"])
+        XCTAssertEqual(monitor.rows.map(\.id), [appID(200), appID(100)])
 
         monitor.pointer = { _ in NSPoint(x: 100, y: 80) }
         await monitor.sample()
-        XCTAssertEqual(monitor.rows.map(\.id), ["app:200", "app:100"], "no hover event was needed to hold them")
+        XCTAssertEqual(monitor.rows.map(\.id), [appID(200), appID(100)], "no hover event was needed to hold them")
         XCTAssertEqual(monitor.rows.last?.consumer.watts ?? 0, 7.5, accuracy: 0.001, "the numbers still update")
 
         monitor.pointer = { _ in NSPoint(x: 5, y: 5) }
         await monitor.sample()
-        XCTAssertEqual(monitor.rows.map(\.id), ["app:100", "app:200"])
+        XCTAssertEqual(monitor.rows.map(\.id), [appID(100), appID(200)])
+    }
+
+    func testAReusedPIDIsADifferentRow() throws {
+        func report(started: UInt64) -> EnergyReport {
+            var earlier = snapshot(at: 0, energy: 0)
+            var later = snapshot(at: 2, energy: 2)
+            earlier.samples[200]?.started = started
+            later.samples[200]?.started = started
+            return EnergyAttribution.report(
+                power: desktop(watts: 30), history: [earlier, later], apps: apps, ownPID: 900
+            )
+        }
+        let before = report(started: 7)
+        let after = report(started: 9)
+        let old = try XCTUnwrap(before.consumers.first { $0.app?.pid == 200 })
+        let new = try XCTUnwrap(after.consumers.first { $0.app?.pid == 200 })
+        XCTAssertEqual(old.id, appID(200, started: 7))
+        XCTAssertEqual(new.id, appID(200, started: 9))
+        XCTAssertNotEqual(old.id, new.id, "the same pid, started at another time, is another app")
+
+        let previous = EnergyRows.visible(report: before, paused: [:])
+        let slot = try XCTUnwrap(previous.firstIndex { $0.id == old.id })
+        let held = EnergyRows.visible(report: after, paused: [:], previous: previous, holdOrder: true)
+        XCTAssertEqual(held[slot].id, old.id, "the slot under the pointer still belongs to the app that left")
+        XCTAssertEqual(held[slot].consumer.app, ProcessIdentity(pid: 200, started: 7))
+        XCTAssertEqual(held[slot].consumer.watts, 0)
+        XCTAssertFalse(
+            held.prefix(previous.count).contains { $0.id == new.id }, "the newcomer takes over no held slot"
+        )
+
+        let pause = PausedConsumer(consumer: old, processes: [], until: Date(timeIntervalSince1970: 60))
+        let rows = EnergyRows.visible(report: after, paused: [old.id: pause])
+        XCTAssertNil(rows.first { $0.id == new.id }?.pausedUntil, "a pause does not carry over to the newcomer")
+
+        let log = SignalLog()
+        let monitor = EnergyMonitor(showing: after, source: log.source(), defaults: try freshDefaults())
+        let controller = SystemController(energy: monitor)
+        var page = EnergyNavigation(isOpen: true, target: .consumer(old.id))
+        XCTAssertFalse(page.handle(.delete, controller: controller), "focus on the old app quits nothing")
+        XCTAssertTrue(page.handle(.space, controller: controller))
+        XCTAssertTrue(log.quits.isEmpty)
+        XCTAssertTrue(log.signals.isEmpty)
+        XCTAssertTrue(monitor.paused.isEmpty)
     }
 
     func testBaselineSmoothsThenFallsBackToTheLastVisit() {
@@ -470,11 +513,54 @@ final class EnergyTests: XCTestCase {
         XCTAssertTrue(log.isSuspended(210))
 
         log.suspend(300)
+        log.suspend(200)
         log.reset()
         monitor.pause(consumer("app:300", watts: 5, app: 300, canControl: true))
-        XCTAssertTrue(log.signals.isEmpty)
+        monitor.pause(consumer("app:200", watts: 5, app: 200, canControl: true))
+        XCTAssertTrue(log.signals.isEmpty, "an app someone else suspended is not paused, helpers included")
         XCTAssertFalse(monitor.isPaused("app:300"), "nothing was stopped, so nothing is paused")
+        XCTAssertFalse(monitor.isPaused("app:200"))
         XCTAssertNil(defaults.data(forKey: EnergyMonitor.pausedKey))
+    }
+
+    func testHelpersAreNotTouchedUntilTheAppIsSeenStopped() throws {
+        let target = consumer("app:200", watts: 5, app: 200, canControl: true)
+        let refused = SignalLog()
+        refused.refuse(200)
+        var defaults = try freshDefaults()
+        var monitor = EnergyMonitor(source: refused.source(), defaults: defaults)
+        monitor.pause(target)
+        XCTAssertEqual(refused.signals, [.init(200, SIGSTOP)], "the stop failed, so no helper was touched")
+        XCTAssertTrue(monitor.paused.isEmpty)
+        XCTAssertTrue(monitor.rows.allSatisfy { $0.pausedUntil == nil })
+        XCTAssertNil(defaults.data(forKey: EnergyMonitor.pausedKey))
+
+        let ignored = SignalLog()
+        ignored.shrug(200)
+        defaults = try freshDefaults()
+        monitor = EnergyMonitor(source: ignored.source(), defaults: defaults)
+        monitor.pause(target)
+        XCTAssertEqual(
+            ignored.signals, [.init(200, SIGSTOP), .init(200, SIGCONT)],
+            "accepted but never seen stopped, so it is taken back and no helper was touched"
+        )
+        XCTAssertTrue(monitor.paused.isEmpty)
+        XCTAssertNil(defaults.data(forKey: EnergyMonitor.pausedKey))
+
+        let unseen = SignalLog()
+        unseen.blind(200)
+        monitor = EnergyMonitor(source: unseen.source(), defaults: try freshDefaults())
+        monitor.pause(target)
+        XCTAssertTrue(unseen.signals.isEmpty, "an app that cannot be looked up is not stopped")
+
+        let partial = SignalLog()
+        partial.refuse(210)
+        defaults = try freshDefaults()
+        monitor = EnergyMonitor(source: partial.source(), defaults: defaults)
+        monitor.pause(target)
+        XCTAssertEqual(partial.signals, [.init(200, SIGSTOP), .init(210, SIGSTOP), .init(220, SIGSTOP)])
+        XCTAssertEqual(saved(in: defaults), [200, 220], "a helper that would not stop is not on record")
+        XCTAssertTrue(monitor.isPaused("app:200"), "the app itself is stopped, so the pause stands")
     }
 
     func testPauseRefusesProtectedTargets() throws {
@@ -541,6 +627,72 @@ final class EnergyTests: XCTestCase {
         XCTAssertFalse(log.isSuspended(210))
         XCTAssertFalse(log.isSuspended(220))
         XCTAssertNil(defaults.data(forKey: EnergyMonitor.pausedKey))
+    }
+
+    func testAFailedLookupIsNotTakenForAnExit() async throws {
+        let log = SignalLog()
+        let defaults = try freshDefaults()
+        let monitor = EnergyMonitor(source: log.source(), defaults: defaults)
+        monitor.retryInterval = .milliseconds(20)
+        monitor.pause(consumer("app:200", watts: 5, app: 200, canControl: true))
+        log.reset()
+        for pid in [200, 210, 220] as [pid_t] { log.blind(pid) }
+        await monitor.sample()
+        XCTAssertTrue(monitor.isPaused("app:200"), "nothing is known to have exited, so the pause stands")
+        XCTAssertTrue(log.signals.isEmpty)
+        log.see(200)
+        log.see(220)
+
+        monitor.resume("app:200")
+        XCTAssertEqual(log.signals, [.init(220, SIGCONT), .init(200, SIGCONT)], "nothing is sent to an unverified pid")
+        XCTAssertEqual(monitor.paused["app:200"]?.processes.map(\.pid), [210], "and it is not forgotten either")
+        XCTAssertNotNil(monitor.rows.first?.pausedUntil)
+        XCTAssertEqual(saved(in: defaults), [210])
+        XCTAssertTrue(log.isSuspended(210))
+
+        monitor.resumeAll()
+        XCTAssertEqual(saved(in: defaults), [210])
+
+        log.see(210)
+        try await waitUntil { monitor.paused.isEmpty }
+        XCTAssertFalse(log.isSuspended(210))
+        XCTAssertNil(defaults.data(forKey: EnergyMonitor.pausedKey))
+    }
+
+    func testRecoveryWaitsOutAFailedLookup() async throws {
+        let defaults = try freshDefaults()
+        let first = SignalLog()
+        EnergyMonitor(source: first.source(), defaults: defaults)
+            .pause(consumer("app:200", watts: 5, app: 200, canControl: true))
+        XCTAssertEqual(saved(in: defaults), [200, 210, 220])
+
+        let second = SignalLog()
+        for pid in [200, 210, 220] as [pid_t] { second.suspend(pid) }
+        second.blind(200)
+        second.vanish(220)
+        let relaunched = EnergyMonitor(source: second.source(), defaults: defaults)
+        relaunched.retryInterval = .milliseconds(20)
+        relaunched.recover()
+        XCTAssertEqual(second.signals, [.init(210, SIGCONT)], "one exited, one could not be looked up")
+        XCTAssertEqual(saved(in: defaults), [200], "only the confirmed exit is forgotten")
+        XCTAssertTrue(second.isSuspended(200))
+
+        second.see(200)
+        try await waitUntil { defaults.data(forKey: EnergyMonitor.pausedKey) == nil }
+        XCTAssertFalse(second.isSuspended(200))
+        XCTAssertEqual(second.signals.last, .init(200, SIGCONT))
+    }
+
+    func testStandingTellsAnExitFromAFailedLookup() {
+        let process = ProcessIdentity(pid: 200, started: 7)
+        XCTAssertEqual(
+            ProcessStanding(.found(ProcessState(started: 7, stopped: true)), for: process), .current(stopped: true)
+        )
+        XCTAssertEqual(ProcessStanding(.found(ProcessState(started: 9, stopped: false)), for: process), .gone)
+        XCTAssertEqual(ProcessStanding(.gone, for: process), .gone)
+        XCTAssertEqual(ProcessStanding(.unknown, for: process), .unknown)
+        XCTAssertEqual(ProcessEnergy.state(of: 99_999_999), .gone)
+        XCTAssertNotEqual(ProcessEnergy.state(of: 1), .gone, "a process that may not be readable is never called exited")
     }
 
     func testQuitWakesTheAppBeforeAskingItToQuit() throws {
@@ -694,6 +846,27 @@ final class EnergyTests: XCTestCase {
         XCTAssertNotNil(monitor.report, "and the next visit starts clean")
     }
 
+    func testClosingDuringThePowerReadStartsNoScan() async throws {
+        let feed = SnapshotFeed([snapshot(at: 0, energy: 0)])
+        let gate = Gate()
+        let entered = Gate()
+        var source = SignalLog().source()
+        source.power = {
+            entered.open()
+            gate.wait()
+            return PowerReading()
+        }
+        source.processes = { _ in feed.next() }
+        let monitor = EnergyMonitor(source: source, defaults: try freshDefaults())
+        monitor.setVisible(true)
+        try await waitUntil { entered.isOpen }
+        monitor.setVisible(false)
+        gate.open()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(feed.served, 0, "the processes are not scanned for a panel that already closed")
+        XCTAssertNil(monitor.report)
+    }
+
     func testPageLaysOutEveryState() throws {
         _ = NSApplication.shared
         var power = PowerReading()
@@ -729,7 +902,7 @@ final class EnergyTests: XCTestCase {
         let snapshot = ProcessEnergy.snapshot()
         let own = try XCTUnwrap(snapshot.samples[getpid()])
         XCTAssertGreaterThan(own.energy ?? 0, 0)
-        XCTAssertEqual(ProcessEnergy.state(of: getpid()), ProcessState(started: own.started, stopped: false))
+        XCTAssertEqual(ProcessEnergy.state(of: getpid()), .found(ProcessState(started: own.started, stopped: false)))
         XCTAssertFalse(own.name.isEmpty)
         XCTAssertFalse(own.stopped)
         XCTAssertLessThanOrEqual(own.started, snapshot.stamp, "a start time and a scan time share one clock")
@@ -750,7 +923,9 @@ final class EnergyTests: XCTestCase {
             kill(pid, SIGCONT)
             child.terminate()
         }
-        let state = try XCTUnwrap(ProcessEnergy.state(of: pid))
+        guard case .found(let state) = ProcessEnergy.state(of: pid) else {
+            return XCTFail("the child could not be looked up")
+        }
         let monitor = EnergyMonitor(source: .live, defaults: try freshDefaults())
         let identity = ProcessIdentity(pid: pid, started: state.started)
         let target = EnergyConsumer(
@@ -812,6 +987,10 @@ final class EnergyTests: XCTestCase {
         var reading = PowerReading()
         reading.watts = watts
         return reading
+    }
+
+    private func appID(_ pid: pid_t, started: UInt64 = 7) -> String {
+        EnergyConsumer.appID(ProcessIdentity(pid: pid, started: started))
     }
 
     private func consumer(
@@ -907,18 +1086,20 @@ private final class SnapshotFeed: @unchecked Sendable {
 /// Holds a read until the test lets it finish. Once open it stays open.
 private final class Gate: @unchecked Sendable {
     private let condition = NSCondition()
-    private var isOpen = false
+    private var opened = false
+
+    var isOpen: Bool { condition.lock(); defer { condition.unlock() }; return opened }
 
     func wait() {
         condition.lock()
         defer { condition.unlock() }
         let deadline = Date().addingTimeInterval(5)
-        while !isOpen, condition.wait(until: deadline) {}
+        while !opened, condition.wait(until: deadline) {}
     }
 
     func open() {
         condition.lock()
-        isOpen = true
+        opened = true
         condition.broadcast()
         condition.unlock()
     }
@@ -979,6 +1160,9 @@ private final class SignalLog: @unchecked Sendable {
     private var suspended = Set<pid_t>()
     private var refused = Set<pid_t>()
     private var jammed = Set<pid_t>()
+    private var shrugged = Set<pid_t>()
+    private var blinded = Set<pid_t>()
+    private var vanished = Set<pid_t>()
 
     var signals: [SentSignal] { lock.lock(); defer { lock.unlock() }; return sent }
     var quits: [pid_t] { lock.lock(); defer { lock.unlock() }; return quit }
@@ -992,6 +1176,13 @@ private final class SignalLog: @unchecked Sendable {
     /// Signals to this process are accepted but it stays stopped.
     func jam(_ pid: pid_t) { lock.lock(); jammed.insert(pid); lock.unlock() }
     func allow() { lock.lock(); refused = []; jammed = []; lock.unlock() }
+    /// A stop sent to this process is accepted and then has no effect.
+    func shrug(_ pid: pid_t) { lock.lock(); shrugged.insert(pid); lock.unlock() }
+    /// Looking this process up fails, which says nothing about whether it is still there.
+    func blind(_ pid: pid_t) { lock.lock(); blinded.insert(pid); lock.unlock() }
+    func see(_ pid: pid_t) { lock.lock(); blinded.remove(pid); lock.unlock() }
+    /// This process has exited.
+    func vanish(_ pid: pid_t) { lock.lock(); vanished.insert(pid); lock.unlock() }
 
     func source() -> EnergySource {
         EnergySource(
@@ -1016,7 +1207,9 @@ private final class SignalLog: @unchecked Sendable {
             state: { [self] pid in
                 lock.lock()
                 defer { lock.unlock() }
-                return ProcessState(started: restarted.contains(pid) ? 99 : 7, stopped: suspended.contains(pid))
+                if vanished.contains(pid) { return .gone }
+                if blinded.contains(pid) { return .unknown }
+                return .found(ProcessState(started: restarted.contains(pid) ? 99 : 7, stopped: suspended.contains(pid)))
             },
             path: { Self.paths[$0] },
             signal: { [self] pid, signal in
@@ -1025,7 +1218,7 @@ private final class SignalLog: @unchecked Sendable {
                 sent.append(SentSignal(pid, signal))
                 guard !refused.contains(pid) else { return false }
                 if signal == SIGSTOP {
-                    suspended.insert(pid)
+                    if !shrugged.contains(pid) { suspended.insert(pid) }
                 } else if signal == SIGCONT, !jammed.contains(pid) {
                     suspended.remove(pid)
                 }
