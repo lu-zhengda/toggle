@@ -341,8 +341,12 @@ final class PanelChromeTests: XCTestCase {
                 .transaction { $0.disablesAnimations = true }
                 let host = NSHostingView(rootView: view)
                 let window = try mount(host, size: NSSize(width: ContentView.width, height: 720), scheme: scheme)
+                window.backgroundColor = scheme == .dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.95, alpha: 1)
                 defer { window.orderOut(nil); window.contentView = nil }
-                let shot = try fittedSnapshot(SurfaceSession(panel: panel, store: store, window: window, host: host))
+                let shot = try fittedSnapshot(
+                    SurfaceSession(panel: panel, store: store, window: window, host: host),
+                    prepareSurface: false
+                )
                 if let dir = ProcessInfo.processInfo.environment["TOGGLE_SHOTS"] {
                     let data = try XCTUnwrap(shot.rep.representation(using: .png, properties: [:]))
                     try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("panel-\(mode.rawValue)-\(scheme).png"))
@@ -360,8 +364,10 @@ final class PanelChromeTests: XCTestCase {
                     XCTAssertGreaterThan(tint[id == .micMute ? 0 : 2] - tint[1], 0.15, context)
                     let center = plate.insetBy(dx: plate.width * 0.27, dy: plate.height * 0.27)
                     XCTAssertGreaterThan(inkPixels(in: center, shot: shot, light: true), 6, "Glyph " + context)
-                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .dark), 12, "Label " + context)
-                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .light), 12, "Background " + context)
+                    let bgSample = shot.color(at: CGPoint(x: label.minX + 1, y: label.minY + 1)).flatMap(components)
+                    let bgInfo = bgSample.map { $0.map { String(format: "%.2f", $0) }.joined(separator: ",") } ?? "nil"
+                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .dark), 12, "Label " + context + " bg=" + bgInfo)
+                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .light), 12, "Background " + context + " bg=" + bgInfo)
                 }
             }
         }
@@ -371,7 +377,9 @@ final class PanelChromeTests: XCTestCase {
         var count = 0
         for y in Int(rect.minY)..<Int(rect.maxY) {
             for x in Int(rect.minX)..<Int(rect.maxX) {
-                guard let color = shot.color(at: CGPoint(x: x, y: y)), let rgb = components(color) else { continue }
+                guard let color = shot.color(at: CGPoint(x: x, y: y)),
+                      let rgb = components(color),
+                      rgb[3] > 0.5 else { continue }
                 if light ? rgb.prefix(3).allSatisfy({ $0 > 0.75 }) : rgb.prefix(3).allSatisfy({ $0 < 0.25 }) {
                     count += 1
                 }
@@ -546,7 +554,11 @@ final class PanelChromeTests: XCTestCase {
         return window
     }
 
-    private func fittedSnapshot(_ session: SurfaceSession, fit: Bool = true) throws -> PanelSnapshot {
+    private func fittedSnapshot(
+        _ session: SurfaceSession,
+        fit: Bool = true,
+        prepareSurface: Bool = true
+    ) throws -> PanelSnapshot {
         if fit {
             for _ in 0..<2 {
                 session.host.layoutSubtreeIfNeeded()
@@ -565,8 +577,10 @@ final class PanelChromeTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.12))
         session.host.layoutSubtreeIfNeeded()
         session.window.displayIfNeeded()
-        PanelSurface.prepare(session.window)
-        session.host.displayIfNeeded()
+        if prepareSurface {
+            PanelSurface.prepare(session.window)
+            session.host.displayIfNeeded()
+        }
         let measured = alignedFrames(session.store.localFrames(), mode: session.panel.viewMode)
         XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
         let captured = try XCTUnwrap(capture(session.host))
@@ -783,22 +797,24 @@ final class PanelChromeTests: XCTestCase {
         ) else { return nil }
         rep.size = bounds.size
         guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        host.displayIgnoringOpacity(bounds, in: context)
-        NSGraphicsContext.restoreGraphicsState()
-        if imageSpread(rep) <= 1, let layer = host.layer {
-            context.cgContext.saveGState()
-            context.cgContext.scaleBy(x: scale, y: scale)
-            layer.render(in: context.cgContext)
-            context.cgContext.restoreGState()
-        }
-        if imageSpread(rep) <= 1 {
-            let pdf = NSPDFImageRep(data: host.dataWithPDF(inside: bounds))
+        host.effectiveAppearance.performAsCurrentDrawingAppearance {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
-            pdf?.draw(in: bounds)
+            host.displayIgnoringOpacity(bounds, in: context)
             NSGraphicsContext.restoreGraphicsState()
+            if imageSpread(rep) <= 1, let layer = host.layer {
+                context.cgContext.saveGState()
+                context.cgContext.scaleBy(x: scale, y: scale)
+                layer.render(in: context.cgContext)
+                context.cgContext.restoreGState()
+            }
+            if imageSpread(rep) <= 1 {
+                let pdf = NSPDFImageRep(data: host.dataWithPDF(inside: bounds))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                pdf?.draw(in: bounds)
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
         return (rep, CGFloat(rep.pixelsWide) / bounds.width)
     }

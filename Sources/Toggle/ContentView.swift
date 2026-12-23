@@ -76,9 +76,7 @@ struct ContentView: View {
                 )
             }
         }
-        .background {
-            Color.clear.adaptiveGlass(in: RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
-        }
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
         .overlay {
             if !isInteractive {
                 RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous)
@@ -407,7 +405,7 @@ struct ContentView: View {
             modeButton(.list, symbol: "list.bullet", key: "2")
         }
         .padding(2)
-        .background { Color.clear.adaptiveGlass(in: Capsule()) }
+        .adaptiveGlass(in: Capsule())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: panel.viewMode)
         .accessibilityIdentifier(PanelFrameID.viewSwitch)
         .reportPanelFrame(PanelFrameID.viewSwitch, to: frameStore)
