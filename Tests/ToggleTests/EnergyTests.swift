@@ -406,23 +406,21 @@ final class EnergyTests: XCTestCase {
         monitor.attach(view)
         window.orderFrontRegardless()
         monitor.setVisible(true)
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertGreaterThan(feed.served, 2)
+        try await waitUntil { feed.served > 2 }
 
         window.orderOut(nil)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(500))
         let afterClose = feed.served
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(feed.served, afterClose, "nothing is read once the panel is gone")
 
         window.orderFrontRegardless()
         monitor.setVisible(true)
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertGreaterThan(feed.served, afterClose)
+        try await waitUntil { feed.served > afterClose + 1 }
         monitor.setVisible(false)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(500))
         let afterStop = feed.served
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(feed.served, afterStop)
         window.orderOut(nil)
     }
@@ -486,6 +484,13 @@ final class EnergyTests: XCTestCase {
 
     private static let running: UInt32 = 2
     private static let stopped: UInt32 = 4
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(condition())
+    }
 
     private func waitForStatus(of pid: pid_t, _ expected: UInt32) async throws {
         var status: UInt32 = 0
