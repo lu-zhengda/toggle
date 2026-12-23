@@ -254,7 +254,7 @@ private final class EscapeToCancelView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         let isEscape = event.charactersIgnoringModifiers == "\u{1b}" && modifiers.isEmpty
         let isCommandPeriod = event.charactersIgnoringModifiers == "." && modifiers == .command
         if isEscape || isCommandPeriod, let cancelButton {

@@ -690,7 +690,10 @@ final class LinkRunnerTests: XCTestCase {
         XCTAssertEqual(SystemController.makeEmptyTrashAlert(fromLink: false).messageText, "Empty the Trash?")
 
         let wifiConfirmation = try XCTUnwrap(LinkStep.press.confirmation(for: .wifi, isOn: true))
-        for alert in [LinkRunner.makeAlert(for: wifiConfirmation), emptyBluetooth, linkTrash] {
+        for alert in [
+            LinkRunner.makeAlert(for: wifiConfirmation), emptyBluetooth, linkTrash,
+            panelBluetooth, SystemController.makeEmptyTrashAlert(fromLink: false),
+        ] {
             try assertEscapeAndCommandPeriodCancel(alert)
         }
     }
@@ -706,35 +709,39 @@ final class LinkRunnerTests: XCTestCase {
         cancel.target = spy
         cancel.action = #selector(Spy.clicked(_:))
 
-        let escape = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: alert.window.windowNumber,
-            context: nil,
-            characters: "\u{1b}",
-            charactersIgnoringModifiers: "\u{1b}",
-            isARepeat: false,
-            keyCode: 53
-        ))
-        XCTAssertTrue(alert.window.performKeyEquivalent(with: escape))
-        XCTAssertEqual(spy.clicks, 1)
+        for (index, modifiers) in [NSEvent.ModifierFlags(), .capsLock].enumerated() {
+            let escape = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: alert.window.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            XCTAssertTrue(alert.window.performKeyEquivalent(with: escape), alert.messageText)
+            XCTAssertEqual(spy.clicks, index + 1, alert.messageText)
+        }
 
-        let commandPeriod = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: .command,
-            timestamp: 0,
-            windowNumber: alert.window.windowNumber,
-            context: nil,
-            characters: ".",
-            charactersIgnoringModifiers: ".",
-            isARepeat: false,
-            keyCode: 47
-        ))
-        XCTAssertTrue(alert.window.performKeyEquivalent(with: commandPeriod))
-        XCTAssertEqual(spy.clicks, 2)
+        for (index, modifiers) in [NSEvent.ModifierFlags.command, [.command, .capsLock]].enumerated() {
+            let commandPeriod = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: alert.window.windowNumber,
+                context: nil,
+                characters: ".",
+                charactersIgnoringModifiers: ".",
+                isARepeat: false,
+                keyCode: 47
+            ))
+            XCTAssertTrue(alert.window.performKeyEquivalent(with: commandPeriod), alert.messageText)
+            XCTAssertEqual(spy.clicks, index + 3, alert.messageText)
+        }
     }
 
     func testCancelDrainsQueueBlocksStreamAndResumesAfterPauseForGeneralPrompt() async throws {

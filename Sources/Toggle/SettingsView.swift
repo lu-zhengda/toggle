@@ -3,15 +3,14 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var controller: SystemController
     @ObservedObject var panel: TogglePanelModel
-    @State private var page: SettingsPage
+    @State private var page = SettingsPage.toggles
     @State private var selectedID: ToggleID?
     @State private var showPreview = false
     @AppStorage(LinkRunner.enabledKey) private var linksEnabled = LinkRunner.defaultEnabled
 
-    init(controller: SystemController, panel: TogglePanelModel, initialPage: SettingsPage = .toggles) {
+    init(controller: SystemController, panel: TogglePanelModel) {
         self.controller = controller
         self.panel = panel
-        _page = State(initialValue: initialPage)
     }
 
     var body: some View {
