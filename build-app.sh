@@ -10,6 +10,7 @@ APP_DIR="build/${APP_NAME}.app"
 APP_BINARY="${APP_DIR}/Contents/MacOS/${APP_NAME}"
 APP_ICON="${APP_DIR}/Contents/Resources/AppIcon.icns"
 INFO_PLIST="${APP_DIR}/Contents/Info.plist"
+URL_SCHEME="toggle"
 ENTITLEMENTS_FILE="Toggle.entitlements"
 DEFAULT_SIGNING_IDENTITY="Developer ID Application: Zhengda Lu (XY7H3QGJ2T)"
 SIGNING_IDENTITY="${TOGGLE_CODESIGN_IDENTITY:-${DEFAULT_SIGNING_IDENTITY}}"
@@ -88,6 +89,15 @@ cat > "${INFO_PLIST}" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>${BUNDLE_ID}</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>${URL_SCHEME}</string></array>
+        </dict>
+    </array>
     <key>NSAppleEventsUsageDescription</key>
     <string>Toggle uses automation to control system appearance, audio, and Finder.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
@@ -127,6 +137,9 @@ BUNDLE_VERSION="$(plutil -extract CFBundleVersion raw "${INFO_PLIST}")"
 SHORT_VERSION="$(plutil -extract CFBundleShortVersionString raw "${INFO_PLIST}")"
 [ "${BUNDLE_VERSION}" = "${SHORT_VERSION}" ] \
     || fail "bundle versions differ: ${BUNDLE_VERSION} vs ${SHORT_VERSION}"
+BUNDLE_SCHEME="$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "${INFO_PLIST}")"
+[ "${BUNDLE_SCHEME}" = "${URL_SCHEME}" ] \
+    || fail "URL scheme is ${BUNDLE_SCHEME}, expected ${URL_SCHEME}"
 
 ACTUAL_ARCHS="$(lipo -archs "${APP_BINARY}")"
 for arch in arm64 x86_64; do

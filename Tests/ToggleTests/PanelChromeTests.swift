@@ -298,8 +298,12 @@ final class PanelChromeTests: XCTestCase {
     }
 
     func testMicMuteAndActiveFocusRenderGlyphsAndLabelsInBothLayouts() throws {
+        var power = PowerReading()
+        power.watts = 38
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let controller = SystemController()
+            let controller = SystemController(energy: EnergyMonitor(
+                showing: EnergyReport(power: power, systemWatts: 38), defaults: try freshDefaults()
+            ))
             controller.keepAwake = true
             controller.keepAwakeUntil = controller.keepAwakeClock.addingTimeInterval(45 * 60)
             controller.airDropMode = "Contacts Only"

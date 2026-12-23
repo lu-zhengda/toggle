@@ -51,6 +51,7 @@ struct GridTile: View {
                     Divider()
                 }
                 FavoriteCommands(panel: panel, id: id)
+                LinkCommands(id: id)
             }
 
             if id.hasDropdown {

@@ -106,10 +106,18 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   - `SystemController.swift` — `@MainActor ObservableObject` holding all switch
     state (`@Published`) and performing every action.
   - `Shell.swift` — helpers for running processes and AppleScript.
+  - `ToggleLink.swift` — `toggle://` grammar, the per-control links offered by
+    Copy Link, and the pure plan that turns a link into a step.
+  - `LinkRunner.swift` — serial link queue, the Copy Link menu, and the Links setting.
   - `LowPowerMode.swift` — retained, invariant administrator AppleScript bridge.
   - `WiFi.swift` — CoreWLAN-backed Wi-Fi power control (no interface guessing).
   - `SystemParsing.swift` — pure version/defaults/power parsers.
   - `NightShift.swift`, `TrueTone.swift`, `Bluetooth.swift` — bridges to system APIs.
+  - `EnergyModel.swift`, `EnergyAttribution.swift` — pure power parsing, units, and
+    per-app and per-agent attribution.
+  - `ProcessEnergy.swift` — unprivileged kernel energy counters and the battery registry.
+  - `EnergyMonitor.swift` — sampling while a panel is on screen, plus pause and quit.
+  - `EnergyViews.swift` — header reading and the Battery or Energy page.
 - `Tests/ToggleTests/` — parsers, subprocess edge cases, and a read-only refresh
   smoke test (the system-services smoke test is skipped on headless CI runners).
 
@@ -155,6 +163,31 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
 - **Bluetooth off** can disconnect the user's keyboard/mouse. `toggleBluetooth()`
   shows a confirmation listing connected devices (with a "don't warn again" pref).
   Keep that guard.
+- **Energy is sampled only while a panel is on screen.** Do not add background
+  sampling, history, or uploads. Readings come from `proc_pid_rusage` and the
+  `AppleSmartBattery` registry entry, need no privileges, and exist only on Apple
+  silicon. `responsibility_get_pid_responsible_for_pid` is private and resolved
+  with `dlsym`; attribution falls back to the parent chain without it.
+- **Pause sends `SIGSTOP` to an app's processes, parents first, and `SIGCONT`
+  children first.** The paused list is saved so the next launch can undo it. Do
+  not offer pause for terminal agents: stopping a shell's job from outside
+  confuses the shell's job control.
+- **Never choose signal targets from energy attribution.** Attribution follows
+  the responsible process and counts shells, tools, and services against an app.
+  `PauseTargets` reads the process tree again and takes only the app and the
+  descendants that run from its bundle, with no terminal, no other app, and no
+  agent command. A process that is already stopped is left alone.
+- **A pid is not an identity.** Check the start time (`ProcessIdentity`) right
+  before every `SIGSTOP`, `SIGCONT`, and quit, and keep it in the row id. A
+  pause leaves the saved record only when the process is seen running again or
+  is known to be gone. A lookup that fails (`ProcessLookup.unknown`) is neither:
+  send nothing and keep the record.
+- **Pause stops the app's main process first** and touches no helper until that
+  process is seen stopped. Look the process up again right before each signal,
+  after any save. Quit waits until a paused app is confirmed running again.
+- **The app list and the process table are read at different moments.** An app
+  entry may name or control a process only when `RunningAppInfo.started`
+  matches it, and Pause and Quit ask the app list again when they run.
 - Packaging requires `LSUIElement` true, the usage strings in `build-app.sh`'s
   Info.plist (`NSAppleEventsUsageDescription`, `NSBluetoothAlwaysUsageDescription`),
   and the Apple Events entitlement in `Toggle.entitlements`. Release builds use
@@ -166,12 +199,22 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   update checks compare `releases/latest` `tag_name` with the short version; they
   do not download an asset by name.
 
+- **Links act on a fresh read, never on the cached value.** The panel refreshes
+  only when it opens, so `LinkRunner` calls `SystemController.fresh(_:)` first.
+  It reads every probe mapped by `ToggleID.control(for:)`, including device
+  availability, and retries if an edit touches the same resource. Links are
+  opt-in and never bypass a confirmation.
+- **The `toggle` URL scheme is declared in `build-app.sh`'s Info.plist**
+  (`CFBundleURLTypes`). `swift run` builds have no bundle and receive no links.
+
 ## Adding a new toggle
 
 1. Add a `@Published var` (and an `…Available` flag if the API may be absent).
 2. Add a `toggle…()` method on `SystemController`; add its read into `refresh()`.
 3. Add an `IconButton` in `ContentView` with an SF Symbol and a `.help()` title.
 4. If it needs a private/system API, put the bridge in its own file and guard it.
+5. Its link comes from its title (`ToggleID.slug`). Add the slug to the README
+   Links table, and give its refresh probe the control's `actionKey`.
 
 ## Permissions the app relies on
 
