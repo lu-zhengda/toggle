@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 
 /// Injectable system boundary for reading, writing, and verifying reversible scene settings.
 struct SceneEffects: Sendable {
-    var isAvailable: @Sendable (SceneSettingKey) -> Bool
+    var isAvailable: @MainActor @Sendable (SceneSettingKey) -> Bool
     var read: @Sendable (SceneSettingKey) async -> SceneValue?
     var write: @Sendable (SceneSettingKey, SceneValue, Bool) async -> Bool
     var reloadFinder: @Sendable () async -> Bool

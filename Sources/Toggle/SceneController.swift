@@ -331,6 +331,21 @@ final class SceneController: ObservableObject {
         scenes.first { $0.id == id }
     }
 
+    /// Returns a conflict message if a temporary timer for `id` would fight over a
+    /// preference currently managed by the active scene.
+    func temporaryTimerConflict(for id: ToggleID) -> String? {
+        guard let active else { return nil }
+        let ownsPreference = active.entries.contains { entry in
+            entry.key.conflictingTemporaryIDs.contains(id)
+        }
+        guard ownsPreference else { return nil }
+        return "End \(active.sceneName) first."
+    }
+
+    func reportConflict(_ message: String) {
+        showFeedback(message, symbol: "timer", isError: true)
+    }
+
     // MARK: - Private helpers
 
     private func restoreActiveInternal() async -> Bool {

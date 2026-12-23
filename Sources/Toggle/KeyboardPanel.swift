@@ -11,9 +11,10 @@ final class KeyboardPanel: NSPanel {
     init(
         controller: SystemController,
         panel: TogglePanelModel,
-        scenes: SceneController = .preview,
+        scenes: SceneController? = nil,
         openSettings: @escaping () -> Void
     ) {
+        let sceneController = scenes ?? .preview
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: ContentView.width, height: 580),
             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false
@@ -25,7 +26,7 @@ final class KeyboardPanel: NSPanel {
         level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         let view = ContentView(
-            controller: controller, panel: panel, scenes: scenes, openSettings: openSettings,
+            controller: controller, panel: panel, scenes: sceneController, openSettings: openSettings,
             dismissPanel: { [weak self] in self?.orderOut(nil) }
         )
         let host = NSHostingView(rootView: view.fixedSize())

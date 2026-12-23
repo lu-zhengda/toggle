@@ -28,7 +28,7 @@ struct SceneStrip: View {
                 idleStrip
             }
         }
-        .frame(height: 26)
+        .frame(height: 24)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Scenes")
     }

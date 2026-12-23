@@ -92,7 +92,7 @@ struct GridPanel: View {
                 .accessibilityHidden(true)
                 .reportPanelFrame(PanelFrameID.chevron(run.section, occurrence), to: frameStore)
             }
-            .frame(minHeight: 24)
+            .frame(minHeight: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(FlatHeaderStyle())

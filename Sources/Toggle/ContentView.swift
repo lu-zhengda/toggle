@@ -26,7 +26,7 @@ struct ContentView: View {
     @State private var panelSize = PanelSizeKey.defaultValue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
             if editing {
                 HStack {
                     Text("Favorites").font(.headline)
@@ -53,8 +53,10 @@ struct ContentView: View {
                     onNewScene: { openSceneRoute(.editor(.blank())) }
                 )
                 if !panel.state.favorites.isEmpty {
-                    favorites
-                    Divider().padding(.horizontal, 6)
+                    VStack(spacing: 2) {
+                        favorites
+                        Divider().padding(.horizontal, 6)
+                    }
                 }
                 content
             }
@@ -66,7 +68,8 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
         .frame(width: Self.width)
         .reportPanelRoot(to: frameStore)
         .background {
@@ -404,6 +407,11 @@ struct ContentView: View {
         current = .tile(id)
         a11yFocus = current
         panelFocused = true
+        if option.id != SessionMenu.stop, option.id != SessionMenu.keep,
+           let conflict = scenes.temporaryTimerConflict(for: id) {
+            scenes.reportConflict(conflict)
+            return
+        }
         ToggleActions.apply(option, for: id, controller: controller)
     }
 
