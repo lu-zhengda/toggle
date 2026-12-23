@@ -9,10 +9,15 @@ final class LinkRunner {
 
     static let defaultEnabled = false
     static let capacity = 16
+    nonisolated static let cancelPauseNanoseconds: UInt64 = 5_000_000_000
 
-    private let confirm: @MainActor (String) -> Bool
+    private let confirm: @MainActor (LinkConfirmation) -> Bool
+    private let cancelPauseNanoseconds: UInt64
+    private let now: @MainActor () -> UInt64
     private var pending = 0
     private var overflowReported = false
+    private var batchGeneration = 0
+    private var pausedUntil: UInt64?
     private let controller: SystemController
     private let defaults: UserDefaults
     private let probes: [RefreshProbe]?
@@ -24,9 +29,13 @@ final class LinkRunner {
         defaults: UserDefaults = .standard,
         probes: [RefreshProbe]? = nil,
         patienceNanoseconds: UInt64 = 20_000_000_000,
-        confirm: @escaping @MainActor (String) -> Bool = { LinkRunner.showConfirmation($0) }
+        cancelPauseNanoseconds: UInt64 = LinkRunner.cancelPauseNanoseconds,
+        now: @escaping @MainActor () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+        confirm: @escaping @MainActor (LinkConfirmation) -> Bool = { LinkRunner.showConfirmation($0) }
     ) {
         self.confirm = confirm
+        self.cancelPauseNanoseconds = cancelPauseNanoseconds
+        self.now = now
         self.controller = controller
         self.defaults = defaults
         self.probes = probes
@@ -40,6 +49,7 @@ final class LinkRunner {
     @discardableResult
     func open(_ url: URL, after ready: Task<Void, Never>? = nil) -> Task<Void, Never>? {
         guard Self.isEnabled(in: defaults) else { return nil }
+        guard !isPausedAndExtendIfActive() else { return nil }
         guard pending < Self.capacity else {
             if !overflowReported {
                 overflowReported = true
@@ -48,12 +58,15 @@ final class LinkRunner {
             return nil
         }
         pending += 1
+        let generation = batchGeneration
         let previous = tail
         let task = Task { [weak self] in
             await previous?.value
             await ready?.value
             guard let self else { return }
-            await self.run(url)
+            if self.batchGeneration == generation {
+                await self.run(url, generation: generation)
+            }
             self.pending -= 1
             if self.pending == 0 {
                 self.tail = nil
@@ -68,18 +81,29 @@ final class LinkRunner {
     /// awaited, so the next link in the queue reads the restored value.
     func run(_ url: URL) async {
         guard Self.isEnabled(in: defaults) else { return }
+        guard !isPausedAndExtendIfActive() else { return }
+        await run(url, generation: batchGeneration)
+    }
+
+    private func run(_ url: URL, generation: Int) async {
+        guard Self.isEnabled(in: defaults), batchGeneration == generation else { return }
         guard let link = ToggleLink(url: url) else {
             controller.showFeedback("Unknown link.", symbol: "link", isError: true)
             return
         }
-        guard let step = await prepare(link), step != .none else { return }
+        guard let step = await prepare(link), step != .none, batchGeneration == generation else { return }
         let id = link.id
-        if let action = step.confirmation(for: id, isOn: ToggleActions.isOn(id, controller: controller)) {
-            guard confirm(action), Self.isEnabled(in: defaults) else { return }
+        if let confirmation = step.confirmation(for: id, isOn: ToggleActions.isOn(id, controller: controller)) {
+            guard confirm(confirmation) else {
+                recordCancellation()
+                return
+            }
+            guard Self.isEnabled(in: defaults), batchGeneration == generation else { return }
             /// A modal alert can outlive the state it described. Never turn
             /// approval for one direction into permission for the opposite.
             guard let current = await prepare(link), current == step,
-                  current.confirmation(for: id, isOn: ToggleActions.isOn(id, controller: controller)) == action
+                  current.confirmation(for: id, isOn: ToggleActions.isOn(id, controller: controller)) == confirmation,
+                  batchGeneration == generation
             else { return }
         }
         await apply(step, to: id)
@@ -123,7 +147,13 @@ final class LinkRunner {
             if controller.temporary[id] != nil {
                 await controller.restoreSession(id)
             } else if id == .bluetooth {
-                controller.toggleBluetooth(fromLink: true)
+                controller.toggleBluetooth(fromLink: true) { [weak self] in
+                    self?.recordCancellation()
+                }
+            } else if id == .emptyTrash {
+                controller.emptyTrash(fromLink: true) { [weak self] in
+                    self?.recordCancellation()
+                }
             } else {
                 ToggleActions.trigger(id, controller: controller)
             }
@@ -158,12 +188,40 @@ final class LinkRunner {
         return .superseded
     }
 
-    private static func showConfirmation(_ action: String) -> Bool {
+    /// Cancelling a link prompt drops everything already queued and pauses new
+    /// links until the stream stays quiet for `cancelPauseNanoseconds`.
+    private func recordCancellation() {
+        batchGeneration += 1
+        pausedUntil = pauseDeadline(from: now())
+    }
+
+    private func isPausedAndExtendIfActive() -> Bool {
+        guard let pausedUntil else { return false }
+        let current = now()
+        if current < pausedUntil {
+            self.pausedUntil = pauseDeadline(from: current)
+            return true
+        }
+        self.pausedUntil = nil
+        return false
+    }
+
+    private func pauseDeadline(from start: UInt64) -> UInt64 {
+        let (sum, overflow) = start.addingReportingOverflow(cancelPauseNanoseconds)
+        return overflow ? .max : sum
+    }
+
+    static func makeAlert(for confirmation: LinkConfirmation) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "\(action)?"
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: action).hasDestructiveAction = true
+        alert.messageText = confirmation.title
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        alert.addButton(withTitle: confirmation.action).hasDestructiveAction = true
+        return alert
+    }
+
+    private static func showConfirmation(_ confirmation: LinkConfirmation) -> Bool {
+        let alert = makeAlert(for: confirmation)
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertSecondButtonReturn
     }

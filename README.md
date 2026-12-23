@@ -109,9 +109,11 @@ to repeat. Toggle asks first for Wi-Fi, AirDrop, Low Power Mode, Bluetooth off
 and all one-shot actions such as Lock Screen, Clear Clipboard and Empty Trash.
 Other links can run without confirmation.
 
-Toggle accepts up to 16 links at a time and processes them in order. It reports
-overflow, unknown links and failed changes in the panel. If a timer failed to
-restore a setting, retry the restore before starting another timer for it.
+Toggle accepts up to 16 links at a time and processes them in order. Cancelling
+a link prompt drops queued links and pauses new ones until links stay quiet for
+a few seconds. Toggle reports overflow, unknown links and failed changes in the
+panel. If a timer failed to restore a setting, retry the restore before starting
+another timer for it.
 
 ## Install
 

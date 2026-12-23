@@ -109,6 +109,13 @@ final class SystemController: ObservableObject {
     @Published var sessionClock = Date()
     let sessionEffects: SessionEffects
     let sessionDefaults: UserDefaults
+    var bluetoothSummaryReader: @Sendable () -> BluetoothConnectionSummary = {
+        BluetoothPower.connectedDeviceSummary()
+    }
+    var alertPresenter: @MainActor (NSAlert) -> NSApplication.ModalResponse = { alert in
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal()
+    }
     var sessionWatch: Task<Void, Never>?
     var startingSessions = Set<ToggleID>()
     var hasPendingSessions: Bool { !temporary.isEmpty || !startingSessions.isEmpty }
@@ -133,7 +140,7 @@ final class SystemController: ObservableObject {
     }
 
     let nightShiftAvailable = NightShift.isAvailable
-    let bluetoothAvailable = BluetoothPower.isAvailable
+    var bluetoothAvailable = BluetoothPower.isAvailable
 
     private var assertionIDs: [IOPMAssertionID] = []
     private var keepAwakeTimer: DispatchWorkItem?
@@ -866,15 +873,20 @@ final class SystemController: ObservableObject {
 
     // MARK: - Bluetooth
 
-    func toggleBluetooth(fromLink: Bool = false) {
+    func toggleBluetooth(
+        fromLink: Bool = false,
+        onCancel: (@MainActor () -> Void)? = nil
+    ) {
         let target = !bluetooth
         guard beginAction("bluetooth") else { return }
 
         if !target, fromLink || !UserDefaults.standard.bool(forKey: Self.suppressBluetoothWarningKey) {
+            let readSummary = bluetoothSummaryReader
             Task { [weak self] in
-                let summary = await Self.offMain { BluetoothPower.connectedDeviceSummary() }
+                let summary = await Self.offMain(readSummary)
                 guard let self else { return }
                 guard self.confirmBluetoothOff(summary, fromLink: fromLink) else {
+                    onCancel?()
                     self.retireProbes(for: "bluetooth")
                     self.busyActions.remove("bluetooth")
                     return
@@ -902,28 +914,33 @@ final class SystemController: ObservableObject {
         }
     }
 
-    private func confirmBluetoothOff(_ summary: BluetoothConnectionSummary, fromLink: Bool) -> Bool {
-        let names = summary.names
-        if names.isEmpty && !fromLink { return true }
-
+    static func makeBluetoothOffAlert(_ summary: BluetoothConnectionSummary, fromLink: Bool) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Turn off Bluetooth?"
-        var info = "This will disconnect \(names.count) connected "
-            + "device\(names.count == 1 ? "" : "s"): \(names.joined(separator: ", "))."
-        if summary.hasInputDevice {
-            info += "\n\nThat includes a Bluetooth keyboard or mouse. You may lose input "
-                + "until you turn Bluetooth back on using a built-in or wired device."
+        alert.messageText = fromLink ? "A link wants to turn off Bluetooth" : "Turn off Bluetooth?"
+        let names = summary.names
+        if !names.isEmpty {
+            var info = "This will disconnect \(names.count) connected "
+                + "device\(names.count == 1 ? "" : "s"): \(names.joined(separator: ", "))."
+            if summary.hasInputDevice {
+                info += "\n\nThat includes a Bluetooth keyboard or mouse. You may lose input "
+                    + "until you turn Bluetooth back on using a built-in or wired device."
+            }
+            alert.informativeText = info
         }
-        if !names.isEmpty { alert.informativeText = info }
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
         let off = alert.addButton(withTitle: "Turn Off Bluetooth")
         off.hasDestructiveAction = true
         alert.showsSuppressionButton = !fromLink
         alert.suppressionButton?.title = "Don't warn me again"
+        return alert
+    }
 
-        NSApp.activate(ignoringOtherApps: true)
-        let response = alert.runModal()
+    private func confirmBluetoothOff(_ summary: BluetoothConnectionSummary, fromLink: Bool) -> Bool {
+        if summary.names.isEmpty && !fromLink { return true }
+
+        let alert = Self.makeBluetoothOffAlert(summary, fromLink: fromLink)
+        let response = alertPresenter(alert)
         let confirmed = response == .alertSecondButtonReturn
         if confirmed, !fromLink, alert.suppressionButton?.state == .on {
             UserDefaults.standard.set(true, forKey: Self.suppressBluetoothWarningKey)
@@ -1296,16 +1313,24 @@ final class SystemController: ObservableObject {
         Shell.spawn("/usr/bin/pmset", ["displaysleepnow"])
     }
 
-    func emptyTrash() {
+    static func makeEmptyTrashAlert(fromLink: Bool) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Empty the Trash?"
+        alert.messageText = fromLink ? "A link wants to empty the Trash" : "Empty the Trash?"
         alert.informativeText = "This permanently deletes every item in the Trash and cannot be undone."
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
         let emptyButton = alert.addButton(withTitle: "Empty Trash")
         emptyButton.hasDestructiveAction = true
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertSecondButtonReturn, beginAction("emptyTrash") else { return }
+        return alert
+    }
+
+    func emptyTrash(fromLink: Bool = false, onCancel: (@MainActor () -> Void)? = nil) {
+        let alert = Self.makeEmptyTrashAlert(fromLink: fromLink)
+        guard alertPresenter(alert) == .alertSecondButtonReturn else {
+            onCancel?()
+            return
+        }
+        guard beginAction("emptyTrash") else { return }
 
         Task { [weak self] in
             let result = await Shell.execute(

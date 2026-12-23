@@ -103,6 +103,11 @@ extension ToggleID {
     }
 }
 
+struct LinkConfirmation: Equatable, Sendable {
+    let title: String
+    let action: String
+}
+
 /// What the app has to do for a link, given what the system reports now.
 enum LinkStep: Equatable, Sendable {
     case none
@@ -112,18 +117,46 @@ enum LinkStep: Equatable, Sendable {
     case airDrop(String)
 
     /// Bluetooth off and Empty Trash use their own controller alerts.
-    func confirmation(for id: ToggleID, isOn: Bool?) -> String? {
+    func confirmation(for id: ToggleID, isOn: Bool?) -> LinkConfirmation? {
         switch self {
-        case .airDrop(let mode): return "Set AirDrop to \(mode)"
+        case .airDrop(let mode):
+            return LinkConfirmation(
+                title: "A link wants to set AirDrop to \(mode)",
+                action: "Set AirDrop to \(mode)"
+            )
         case .press:
             switch id {
-            case .wifi, .lowPowerMode: return "Turn \(isOn == true ? "Off" : "On") \(id.title)"
-            case .airDrop: return isOn == true ? "Turn Off AirDrop" : "Set AirDrop to Contacts Only"
-            case .screenSaver: return "Start Screen Saver"
-            case .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks: return id.title
-            default: return nil
+            case .wifi, .lowPowerMode:
+                let verb = isOn == true ? "off" : "on"
+                let label = isOn == true ? "Off" : "On"
+                return LinkConfirmation(
+                    title: "A link wants to turn \(verb) \(id.title)",
+                    action: "Turn \(label) \(id.title)"
+                )
+            case .airDrop:
+                return isOn == true
+                    ? LinkConfirmation(title: "A link wants to turn off AirDrop", action: "Turn Off AirDrop")
+                    : LinkConfirmation(
+                        title: "A link wants to set AirDrop to Contacts Only",
+                        action: "Set AirDrop to Contacts Only"
+                    )
+            case .screenSaver:
+                return LinkConfirmation(title: "A link wants to start Screen Saver", action: "Start Screen Saver")
+            case .lockScreen:
+                return LinkConfirmation(title: "A link wants to lock the screen", action: "Lock Screen")
+            case .sleepDisplay:
+                return LinkConfirmation(title: "A link wants to sleep the display", action: "Sleep Display")
+            case .sleepNow:
+                return LinkConfirmation(title: "A link wants to put this Mac to sleep", action: "Sleep Now")
+            case .clearClipboard:
+                return LinkConfirmation(title: "A link wants to clear the clipboard", action: "Clear Clipboard")
+            case .ejectAllDisks:
+                return LinkConfirmation(title: "A link wants to eject all disks", action: "Eject All Disks")
+            default:
+                return nil
             }
-        default: return nil
+        default:
+            return nil
         }
     }
 

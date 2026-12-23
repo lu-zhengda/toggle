@@ -505,24 +505,213 @@ final class LinkRunnerTests: XCTestCase {
 
     func testRiskyLinksRequireConfirmationAndCancelWithoutActing() async throws {
         let rig = try makeRig()
-        var prompts: [String] = []
-        let runner = LinkRunner(controller: rig.controller, defaults: rig.defaults, probes: [
-            RefreshProbe(key: "airDrop") { .airDrop("Off") },
-        ]) { action in
-            prompts.append(action)
-            return false
-        }
+        var prompts: [LinkConfirmation] = []
+        let runner = LinkRunner(
+            controller: rig.controller,
+            defaults: rig.defaults,
+            probes: [RefreshProbe(key: "airDrop") { .airDrop("Off") }],
+            confirm: { confirmation in
+                prompts.append(confirmation)
+                return false
+            }
+        )
         await runner.run(try XCTUnwrap(URL(string: "toggle://airdrop/off")))
         XCTAssertEqual(prompts, [])
         await runner.run(try XCTUnwrap(URL(string: "toggle://airdrop/everyone")))
-        XCTAssertEqual(prompts, ["Set AirDrop to Everyone"])
+        let expected = LinkConfirmation(
+            title: "A link wants to set AirDrop to Everyone",
+            action: "Set AirDrop to Everyone"
+        )
+        XCTAssertEqual(prompts, [expected])
         XCTAssertEqual(rig.controller.airDropMode, "Off")
         XCTAssertTrue(rig.controller.busyActions.isEmpty)
         for id: ToggleID in [.wifi, .airDrop, .lowPowerMode, .screenSaver, .lockScreen,
                              .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks] {
-            XCTAssertNotNil(LinkStep.press.confirmation(for: id, isOn: true), id.title)
+            let confirmation = try XCTUnwrap(LinkStep.press.confirmation(for: id, isOn: true), id.title)
+            XCTAssertTrue(confirmation.title.hasPrefix("A link wants to "), confirmation.title)
+            let alert = LinkRunner.makeAlert(for: confirmation)
+            XCTAssertEqual(alert.messageText, confirmation.title)
+            XCTAssertEqual(alert.informativeText, "")
+            XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", confirmation.action])
+            XCTAssertEqual(alert.buttons.first?.keyEquivalent, "\r")
+            XCTAssertEqual(alert.buttons.last?.hasDestructiveAction, true)
         }
+        XCTAssertEqual(
+            LinkStep.press.confirmation(for: .wifi, isOn: true),
+            LinkConfirmation(title: "A link wants to turn off Wi-Fi", action: "Turn Off Wi-Fi")
+        )
         XCTAssertNil(LinkStep.press.confirmation(for: .keepAwake, isOn: false))
+
+        let emptyBluetooth = SystemController.makeBluetoothOffAlert(
+            BluetoothConnectionSummary(names: [], hasInputDevice: false),
+            fromLink: true
+        )
+        XCTAssertEqual(emptyBluetooth.messageText, "A link wants to turn off Bluetooth")
+        XCTAssertEqual(emptyBluetooth.informativeText, "")
+        XCTAssertFalse(emptyBluetooth.showsSuppressionButton)
+        XCTAssertEqual(emptyBluetooth.buttons.map(\.title), ["Cancel", "Turn Off Bluetooth"])
+        XCTAssertEqual(emptyBluetooth.buttons.first?.keyEquivalent, "\r")
+        XCTAssertEqual(emptyBluetooth.buttons.last?.hasDestructiveAction, true)
+
+        let panelBluetooth = SystemController.makeBluetoothOffAlert(
+            BluetoothConnectionSummary(names: ["Keyboard"], hasInputDevice: true),
+            fromLink: false
+        )
+        XCTAssertEqual(panelBluetooth.messageText, "Turn off Bluetooth?")
+        XCTAssertTrue(panelBluetooth.showsSuppressionButton)
+
+        let linkTrash = SystemController.makeEmptyTrashAlert(fromLink: true)
+        XCTAssertEqual(linkTrash.messageText, "A link wants to empty the Trash")
+        XCTAssertEqual(linkTrash.buttons.map(\.title), ["Cancel", "Empty Trash"])
+        XCTAssertEqual(linkTrash.buttons.first?.keyEquivalent, "\r")
+        XCTAssertEqual(linkTrash.buttons.last?.hasDestructiveAction, true)
+        XCTAssertEqual(SystemController.makeEmptyTrashAlert(fromLink: false).messageText, "Empty the Trash?")
+    }
+
+    func testCancelDrainsQueueBlocksStreamAndResumesAfterPauseForGeneralPrompt() async throws {
+        let rig = try makeRig()
+        var clock: UInt64 = 10_000_000_000
+        var prompts: [LinkConfirmation] = []
+        let probes = rig.system.probes + [RefreshProbe(key: "airDrop") { .airDrop("Off") }]
+        let runner = LinkRunner(
+            controller: rig.controller,
+            defaults: rig.defaults,
+            probes: probes,
+            now: { clock }
+        ) { confirmation in
+            prompts.append(confirmation)
+            return false
+        }
+
+        let first = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://airdrop/everyone"))))
+        let second = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://airdrop/contacts"))))
+        let third = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        await first.value
+        await second.value
+        await third.value
+
+        XCTAssertEqual(prompts.map(\.title), ["A link wants to set AirDrop to Everyone"])
+        XCTAssertEqual(rig.system.writes, [])
+        XCTAssertTrue(rig.controller.failures.isEmpty)
+
+        for _ in 0..<5 {
+            clock += 2_000_000_000
+            XCTAssertNil(runner.open(try XCTUnwrap(URL(string: "toggle://airdrop/everyone"))))
+            XCTAssertNil(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        }
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertEqual(rig.system.writes, [])
+
+        clock += LinkRunner.cancelPauseNanoseconds
+        let resumed = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        await resumed.value
+        XCTAssertEqual(rig.system.writes, ["darkMode=true"])
+
+        let deliberate = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://airdrop/everyone"))))
+        await deliberate.value
+        XCTAssertEqual(prompts.count, 2)
+    }
+
+    func testCancelDrainsQueueBlocksStreamAndResumesAfterPauseForBluetoothOff() async throws {
+        let rig = try makeRig()
+        rig.controller.bluetoothAvailable = true
+        rig.controller.bluetoothSummaryReader = {
+            BluetoothConnectionSummary(names: ["Keyboard"], hasInputDevice: true)
+        }
+        var alerts: [NSAlert] = []
+        rig.controller.alertPresenter = { alert in
+            alerts.append(alert)
+            return .alertFirstButtonReturn
+        }
+
+        var clock: UInt64 = 10_000_000_000
+        var generalPrompts: [LinkConfirmation] = []
+        let probes = rig.system.probes + [
+            RefreshProbe(key: "bluetooth") { .bluetooth(true) },
+            RefreshProbe(key: "airDrop") { .airDrop("Off") },
+        ]
+        let runner = LinkRunner(
+            controller: rig.controller,
+            defaults: rig.defaults,
+            probes: probes,
+            now: { clock }
+        ) { confirmation in
+            generalPrompts.append(confirmation)
+            return false
+        }
+
+        let first = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://bluetooth/off"))))
+        let second = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://airdrop/everyone"))))
+        let third = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        await first.value
+        await second.value
+        await third.value
+
+        XCTAssertEqual(alerts.map(\.messageText), ["A link wants to turn off Bluetooth"])
+        XCTAssertEqual(alerts.first?.showsSuppressionButton, false)
+        XCTAssertEqual(generalPrompts, [])
+        XCTAssertEqual(rig.system.writes, [])
+        XCTAssertTrue(rig.controller.busyActions.isEmpty)
+
+        for _ in 0..<5 {
+            clock += 2_000_000_000
+            XCTAssertNil(runner.open(try XCTUnwrap(URL(string: "toggle://bluetooth/off"))))
+            XCTAssertNil(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        }
+        XCTAssertEqual(alerts.count, 1)
+        XCTAssertEqual(rig.system.writes, [])
+
+        clock += LinkRunner.cancelPauseNanoseconds
+        let resumed = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        await resumed.value
+        XCTAssertEqual(rig.system.writes, ["darkMode=true"])
+    }
+
+    func testCancelDrainsQueueBlocksStreamAndResumesAfterPauseForEmptyTrash() async throws {
+        let rig = try makeRig()
+        var alerts: [NSAlert] = []
+        rig.controller.alertPresenter = { alert in
+            alerts.append(alert)
+            return .alertFirstButtonReturn
+        }
+
+        var clock: UInt64 = 10_000_000_000
+        var generalPrompts: [LinkConfirmation] = []
+        let probes = rig.system.probes + [RefreshProbe(key: "airDrop") { .airDrop("Off") }]
+        let runner = LinkRunner(
+            controller: rig.controller,
+            defaults: rig.defaults,
+            probes: probes,
+            now: { clock }
+        ) { confirmation in
+            generalPrompts.append(confirmation)
+            return false
+        }
+
+        let first = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://empty-trash"))))
+        let second = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://airdrop/everyone"))))
+        let third = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        await first.value
+        await second.value
+        await third.value
+
+        XCTAssertEqual(alerts.map(\.messageText), ["A link wants to empty the Trash"])
+        XCTAssertEqual(generalPrompts, [])
+        XCTAssertEqual(rig.system.writes, [])
+        XCTAssertTrue(rig.controller.busyActions.isEmpty)
+
+        for _ in 0..<5 {
+            clock += 2_000_000_000
+            XCTAssertNil(runner.open(try XCTUnwrap(URL(string: "toggle://empty-trash"))))
+            XCTAssertNil(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        }
+        XCTAssertEqual(alerts.count, 1)
+        XCTAssertEqual(rig.system.writes, [])
+
+        clock += LinkRunner.cancelPauseNanoseconds
+        let resumed = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/on"))))
+        await resumed.value
+        XCTAssertEqual(rig.system.writes, ["darkMode=true"])
     }
 
     func testCopyPutsTheLinkOnThePasteboard() throws {
