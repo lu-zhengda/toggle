@@ -336,6 +336,12 @@ struct SettingsView: View {
                     labeledRow(symbol: "keyboard", title: "Open Toggle") {
                         ShortcutRecorder(registration: .shared)
                     }
+                    if controller.energy.isSupported {
+                        hairline
+                        labeledRow(symbol: controller.energy.symbol, title: controller.energy.title) {
+                            EnergySwitch(monitor: controller.energy)
+                        }
+                    }
                 }
                 Text("Permissions").font(.headline)
                 card {

@@ -27,6 +27,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         recovery = Task { [controller] in await controller.recoverSessions() }
+        controller.energy.recover()
         ShortcutRegistration.shared.start { [weak self] in self?.toggleKeyboardPanel() }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(clockChanged), name: NSWorkspace.didWakeNotification, object: nil
@@ -52,6 +53,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        controller.energy.resumeAll()
         ShortcutRegistration.shared.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
