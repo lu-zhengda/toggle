@@ -871,6 +871,7 @@ final class EnergyTests: XCTestCase {
         let suite = "ToggleEnergyTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return defaults
     }
 }
