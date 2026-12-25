@@ -68,7 +68,9 @@ final class SystemController: ObservableObject {
     @Published var muteState = AudioMuteState.allUnmuted
     @Published var micMuteState = AudioMuteState.allUnmuted
     /// False while a change to the input's mute could go unnoticed.
-    @Published var micMuteObserved = true
+    @Published var micMuteObserved = true { didSet { micMuteConfirmed = false } }
+    /// Whether the input was read after its listeners were last reported complete.
+    @Published private var micMuteConfirmed = false
     @Published var nightShift = false
     @Published var trueTone = false
     @Published var wifi = false
@@ -147,7 +149,7 @@ final class SystemController: ObservableObject {
     var micMuted: Bool { micMuteState.muted }
     var micMuteSupported: Bool { micMuteState.supported }
     /// The menu bar shows this between reads, so it must not rest on an unwatched value.
-    var micMuteIndicated: Bool { micMuted && micMuteObserved }
+    var micMuteIndicated: Bool { micMuted && micMuteObserved && micMuteConfirmed }
 
     var audioOutputName: String {
         audioDevices.first { $0.id == audioOutputID }?.name ?? "Output"
@@ -425,14 +427,14 @@ final class SystemController: ObservableObject {
     private static func outputProbes(_ access: AudioAccess) -> [RefreshProbe] {
         [
             RefreshProbe(key: "audio") { .audio(devices: access.devices(), current: access.current()) },
-            RefreshProbe(key: "mute") { .mute(access.muteState(access.current())) },
+            RefreshProbe(key: "mute") { .mute(access.currentMuteState()) },
         ]
     }
 
     private static func inputProbes(_ access: AudioAccess) -> [RefreshProbe] {
         [
             RefreshProbe(key: "audioInput") { .audioInput(devices: access.devices(), current: access.current()) },
-            RefreshProbe(key: "micMute") { .micMute(access.muteState(access.current())) },
+            RefreshProbe(key: "micMute") { .micMute(access.currentMuteState()) },
         ]
     }
 
@@ -497,7 +499,11 @@ final class SystemController: ObservableObject {
         case .micMute(let value):
             guard !busyActions.contains("micMute") else { return }
             micMuteState = value
-            if value.supported, !micMuteObserved { monitor?.recheckAudio() }
+            if micMuteObserved {
+                micMuteConfirmed = true
+            } else if value.supported {
+                monitor?.recheckAudio()
+            }
         case .audioInput(let devices, let current):
             guard !busyActions.contains("audioInput") else { return }
             audioInputDevices = devices
@@ -721,15 +727,19 @@ final class SystemController: ObservableObject {
         probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
     }
 
+    private func endAction(_ key: String) {
+        retireProbes(for: key)
+        busyActions.remove(key)
+        reconcileTemporaryChange(key: key)
+    }
+
     func finishAction(
         _ key: String,
         success: Bool,
         successMessage: String,
         failureMessage: String
     ) {
-        retireProbes(for: key)
-        busyActions.remove(key)
-        reconcileTemporaryChange(key: key)
+        endAction(key)
         showFeedback(
             success ? successMessage : failureMessage,
             symbol: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
@@ -961,7 +971,10 @@ final class SystemController: ObservableObject {
         setMuted(!muted)
     }
 
-    func setMuted(_ target: Bool) {
+    /// Acts only on the device whose state was last read. If another one has
+    /// become the default, nothing is written: `onMoved` runs instead of
+    /// reporting a failure, so a link can read the new device and try again.
+    func setMuted(_ target: Bool, onMoved: (@MainActor () -> Void)? = nil) {
         guard beginAction("mute") else { return }
         let device = audioOutputID
         let access = outputAudio
@@ -969,6 +982,12 @@ final class SystemController: ObservableObject {
             let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
             guard let self else { return }
             self.muteState = outcome.state
+            if outcome.moved, let onMoved {
+                self.endAction("mute")
+                self.refreshOutput()
+                onMoved()
+                return
+            }
             self.finishAction(
                 "mute",
                 success: outcome.succeeded,
@@ -994,7 +1013,8 @@ final class SystemController: ObservableObject {
         setMicMuted(!micMuted)
     }
 
-    func setMicMuted(_ target: Bool) {
+    /// Bound to one device in the same way as `setMuted`.
+    func setMicMuted(_ target: Bool, onMoved: (@MainActor () -> Void)? = nil) {
         guard micMuteAvailable else {
             showFeedback("No audio input.", symbol: "mic.slash.fill", isError: true, control: .micMute)
             return
@@ -1006,6 +1026,12 @@ final class SystemController: ObservableObject {
             let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
             guard let self else { return }
             self.micMuteState = outcome.state
+            if outcome.moved, let onMoved {
+                self.endAction("micMute")
+                self.refreshInput()
+                onMoved()
+                return
+            }
             self.finishAction(
                 "micMute",
                 success: outcome.succeeded,

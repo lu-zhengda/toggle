@@ -59,13 +59,32 @@ struct AudioAccess: Sendable {
         return AudioSnapshot(devices: devices(), current: current(), mute: .unavailable)
     }
 
-    /// Writes only to `device`, and only while it is the default and readable.
-    func changeMute(to target: Bool, on device: AudioDeviceID) -> (state: AudioMuteState, succeeded: Bool) {
-        guard device != 0, device == current(), muteState(device).supported else { return (.unavailable, false) }
+    /// The mute state of the default device, even if the default moves during the read.
+    func currentMuteState() -> AudioMuteState {
+        for _ in 0..<3 {
+            let device = current()
+            let mute = muteState(device)
+            if device == current() { return mute }
+        }
+        return .unavailable
+    }
+
+    /// Writes only to `device`, and only while it is readable and still the
+    /// default after that read. `moved` means another device had taken over
+    /// before anything was written.
+    func changeMute(
+        to target: Bool, on device: AudioDeviceID
+    ) -> (state: AudioMuteState, succeeded: Bool, moved: Bool) {
+        guard device != 0 else { return (.unavailable, false, false) }
+        guard device == current() else { return (.unavailable, false, true) }
+        let before = muteState(device)
+        guard device == current() else { return (.unavailable, false, true) }
+        guard before.supported else { return (.unavailable, false, false) }
+        if before.confirms(target) { return (before, true, false) }
         let written = setMuted(target, device)
         let after = muteState(device)
-        guard device == current() else { return (.unavailable, false) }
-        return (after, written && after.confirms(target))
+        guard device == current() else { return (.unavailable, false, !written) }
+        return (after, written && after.confirms(target), false)
     }
 }
 
@@ -253,7 +272,9 @@ enum AudioOutput {
 
     private static func setMute(_ muted: Bool, deviceID id: AudioDeviceID, scope: AudioObjectPropertyScope) -> Bool {
         let addresses = muteAddresses(id, scope: scope)
-        guard !addresses.isEmpty else { return false }
+        let isInput = scope == kAudioObjectPropertyScopeInput
+        /// Finding the mute elements takes time too, so check the default last.
+        guard !addresses.isEmpty, id == (isInput ? currentInputDeviceID() : currentDeviceID()) else { return false }
         var raw: UInt32 = muted ? 1 : 0
         var succeeded = true
         for var addr in addresses {

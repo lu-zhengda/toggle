@@ -36,8 +36,9 @@ enum FocusModeParser {
     static let defaultModeID = "com.apple.donotdisturb.mode.default"
 
     /// Names a mode only when every active record agrees on it. Records that
-    /// conflict or lack a mode leave an active Focus with no toggle target, and
-    /// a malformed record list is unreadable rather than off.
+    /// conflict or lack a mode leave an active Focus with no toggle target, as do
+    /// configurations that give the mode different names. A malformed record
+    /// list is unreadable rather than off.
     static func parse(assertionsData: Data, modesData: Data?) -> FocusStatus? {
         guard let root = try? JSONSerialization.jsonObject(with: assertionsData) as? [String: Any],
               let entries = root["data"] as? [[String: Any]] else {
@@ -63,27 +64,28 @@ enum FocusModeParser {
         guard isIdentified, identifiers.count == 1, let identifier = identifiers.first else {
             return FocusStatus(isActive: isActive, modeIdentifier: nil, modeName: nil)
         }
-        let modeNames = modesData.flatMap(parseModeNames) ?? [:]
+        let names = modesData.map(parseModeNames)?[identifier] ?? []
         return FocusStatus(
             isActive: true,
             modeIdentifier: identifier,
-            modeName: modeNames[identifier] ?? fallbackName(for: identifier)
+            modeName: names.count > 1 ? nil : names.first ?? fallbackName(for: identifier)
         )
     }
 
-    private static func parseModeNames(_ data: Data) -> [String: String] {
+    /// Every distinct name each mode is given, so a conflict does not depend on order.
+    private static func parseModeNames(_ data: Data) -> [String: Set<String>] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entries = root["data"] as? [[String: Any]] else {
             return [:]
         }
-        var result: [String: String] = [:]
+        var result: [String: Set<String>] = [:]
         for entry in entries {
             guard let configs = entry["modeConfigurations"] as? [String: [String: Any]] else { continue }
             for (identifier, config) in configs {
                 guard let mode = config["mode"] as? [String: Any],
                       let name = mode["name"] as? String,
                       !name.isEmpty else { continue }
-                result[identifier] = name
+                result[identifier, default: []].insert(name)
             }
         }
         return result

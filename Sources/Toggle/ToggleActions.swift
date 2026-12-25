@@ -53,11 +53,13 @@ enum ToggleActions {
     }
 
     @MainActor
-    static func setMuted(_ target: Bool, for id: ToggleID, controller: SystemController) {
+    static func setMuted(
+        _ target: Bool, for id: ToggleID, controller: SystemController, onMoved: (@MainActor () -> Void)? = nil
+    ) {
         guard controller.canPerform(id) else { return }
         switch id {
-        case .mute: controller.setMuted(target)
-        case .micMute: controller.setMicMuted(target)
+        case .mute: controller.setMuted(target, onMoved: onMoved)
+        case .micMute: controller.setMicMuted(target, onMoved: onMoved)
         default: break
         }
     }

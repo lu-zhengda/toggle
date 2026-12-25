@@ -18,6 +18,7 @@ final class LinkRunner {
     private var overflowReported = false
     private var batchGeneration = 0
     private var pausedUntil: UInt64?
+    private var defaultMoved = false
     private let controller: SystemController
     private let defaults: UserDefaults
     private let probes: [RefreshProbe]?
@@ -106,7 +107,23 @@ final class LinkRunner {
                   batchGeneration == generation
             else { return }
         }
-        await apply(step, to: id)
+        await apply(step, for: link, generation: generation)
+    }
+
+    /// A mute link means the current default device. If the default moves before
+    /// the write, read the new device and plan again. The last try reports failure.
+    private func applyMute(_ target: Bool, for link: ToggleLink, generation: Int) async {
+        for _ in 0..<2 {
+            defaultMoved = false
+            ToggleActions.setMuted(target, for: link.id, controller: controller) { [weak self] in
+                self?.defaultMoved = true
+            }
+            await waitUntilIdle(link.id)
+            guard defaultMoved, batchGeneration == generation,
+                  await prepare(link) == .mute(target), batchGeneration == generation else { return }
+        }
+        ToggleActions.setMuted(target, for: link.id, controller: controller)
+        await waitUntilIdle(link.id)
     }
 
     private func prepare(_ link: ToggleLink) async -> LinkStep? {
@@ -145,7 +162,8 @@ final class LinkRunner {
         )
     }
 
-    private func apply(_ step: LinkStep, to id: ToggleID) async {
+    private func apply(_ step: LinkStep, for link: ToggleLink, generation: Int) async {
+        let id = link.id
         switch step {
         case .none:
             break
@@ -170,8 +188,12 @@ final class LinkRunner {
         case .airDrop(let mode):
             controller.setAirDrop(mode)
         case .mute(let target):
-            ToggleActions.setMuted(target, for: id, controller: controller)
+            await applyMute(target, for: link, generation: generation)
         }
+        await waitUntilIdle(id)
+    }
+
+    private func waitUntilIdle(_ id: ToggleID) async {
         let start = DispatchTime.now().uptimeNanoseconds
         while controller.isBusy(id), DispatchTime.now().uptimeNanoseconds - start < patienceNanoseconds {
             try? await Task.sleep(nanoseconds: 25_000_000)

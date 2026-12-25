@@ -8,6 +8,7 @@ import XCTest
 private final class SimulatedAudio: @unchecked Sendable {
     static let microphoneA = AudioDevice(id: 9001, name: "Mic A")
     static let microphoneB = AudioDevice(id: 9002, name: "Mic B")
+    static let speaker: AudioDeviceID = 9101
 
     private let lock = NSRecursiveLock()
     private var defaultDevice: AudioDeviceID
@@ -77,9 +78,13 @@ private final class SimulatedAudio: @unchecked Sendable {
 
     var listenerClient: AudioListenerClient {
         AudioListenerClient(
-            currentDevice: { $0 == kAudioObjectPropertyScopeInput ? self.current : 0 },
+            currentDevice: { $0 == kAudioObjectPropertyScopeInput ? self.current : Self.speaker },
             deviceAddresses: { device, scope in
-                guard scope == kAudioObjectPropertyScopeInput else { return [] }
+                guard scope == kAudioObjectPropertyScopeInput else {
+                    return [AudioObjectPropertyAddress(
+                        mSelector: kAudioDevicePropertyStreamConfiguration, mScope: scope, mElement: 0
+                    )]
+                }
                 return self.lock.withLock { self.addresses(device) }
             },
             add: { object, address, block in
@@ -118,6 +123,10 @@ private final class SimulatedAudio: @unchecked Sendable {
         notify(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices, element: 0)
     }
 
+    func notifyOutputLayoutChanged() {
+        notify(Self.speaker, kAudioDevicePropertyStreamConfiguration, element: 0)
+    }
+
     private func notify(
         _ object: AudioObjectID, _ selector: AudioObjectPropertySelector, element: AudioObjectPropertyElement
     ) {
@@ -129,6 +138,18 @@ private final class SimulatedAudio: @unchecked Sendable {
         for listener in matching {
             var address = listener.address
             listener.block(1, &address)
+        }
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
         }
     }
 }
@@ -267,6 +288,66 @@ final class AudioReliabilityTests: XCTestCase {
         }
     }
 
+    /// Runs a link while the default moves from A to B during one of its reads:
+    /// the one before planning (1) or the one before writing (2).
+    private func open(
+        _ link: String, _ audio: SimulatedAudio, movingDuringRead moving: Int
+    ) async throws -> SystemController {
+        let defaults = try makeDefaults()
+        let controller = makeController(audio, defaults: defaults)
+        let reads = Counter()
+        let micB = micB
+        audio.onRead { _ in
+            if reads.next() == moving { audio.setDefault(micB) }
+        }
+        try await open(link, controller, defaults)
+        audio.onRead(nil)
+        return controller
+    }
+
+    func testLinksFollowTheDefaultDeviceInsteadOfWritingToThePreviousOne() async throws {
+        for (link, input) in [("toggle://mute-mic", true), ("toggle://mute", false)] {
+            for target in [false, true] {
+                for moving in [1, 2] {
+                    let label = "\(link) \(target) read \(moving)"
+                    let audio = SimulatedAudio(channels: [micA: [!target, !target], micB: [!target]])
+                    let controller = try await open("\(link)/\(target ? "on" : "off")", audio, movingDuringRead: moving)
+                    XCTAssertEqual(audio.channels(of: micA), [!target, !target], label)
+                    XCTAssertEqual(audio.channels(of: micB), [target], label)
+                    XCTAssertEqual(audio.writes, [target], label)
+                    XCTAssertTrue(controller.failures.isEmpty, label)
+                    try await wait(label) {
+                        (input ? controller.audioInputID : controller.audioOutputID) == self.micB
+                            && (input ? controller.micMuteState : controller.muteState).confirms(target)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A already matches, so a value read from it must not end the link early.
+    func testUnmuteLinkIsNotSkippedBecauseThePreviousDeviceWasUnmuted() async throws {
+        let audio = SimulatedAudio(channels: [micA: [false], micB: [true]])
+        _ = try await open("toggle://mute-mic/off", audio, movingDuringRead: 1)
+        XCTAssertEqual(audio.channels(of: micB), [false])
+        XCTAssertEqual(audio.writes, [false])
+    }
+
+    /// A press was made for the device on screen, not for the one that replaced it.
+    func testPressWritesToNeitherDeviceWhenTheDefaultMoves() async throws {
+        let audio = SimulatedAudio(channels: [micA: [true], micB: [true]])
+        let controller = makeController(audio, defaults: try makeDefaults())
+        controller.refreshInput()
+        try await wait("Input loaded") { controller.micMuteAvailable && controller.micMuted }
+        let micB = micB
+        audio.onRead { _ in audio.setDefault(micB) }
+        controller.toggleMicMute()
+        try await wait("Press finished") { controller.busyActions.isEmpty }
+        XCTAssertEqual(audio.writes, [])
+        XCTAssertEqual(controller.failures.map(\.control), [.micMute])
+        try await wait("B is shown") { controller.audioInputID == micB && controller.micMuted }
+    }
+
     func testMutePlanCarriesTheTarget() throws {
         func plan(_ text: String, _ state: AudioMuteState?) throws -> LinkStep {
             let link = try XCTUnwrap(ToggleLink(url: try XCTUnwrap(URL(string: text))))
@@ -346,6 +427,69 @@ final class AudioReliabilityTests: XCTestCase {
         XCTAssertEqual(audio.listenerCount(on: AudioObjectID(kAudioObjectSystemObject)), 0)
     }
 
+    /// Only the output reports a change, yet the bind it causes also restores the
+    /// input listener. What that listener missed has to be read, and the
+    /// indicator has to wait for it.
+    func testOutputEventThatRestoresAnInputListenerReadsTheInputAgain() async throws {
+        for unmutedWhileUnwatched in [true, false] {
+            let audio = SimulatedAudio(channels: [micA: Array(repeating: true, count: 6)])
+            audio.failListener(on: 6, times: 2)
+            let controller = makeController(audio, defaults: try makeDefaults())
+            let monitor = makeMonitor(audio, controller, retry: 60_000_000_000)
+            defer { monitor.stop() }
+            monitor.start()
+            monitor.recheck()
+            controller.refreshInput()
+            try await wait("Mute read") { controller.micMuted }
+            try await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertFalse(monitor.coversInput)
+            if unmutedWhileUnwatched { audio.change(micA, channel: 6, to: false) }
+
+            let hold = ProbeHold()
+            defer { hold.release() }
+            audio.onRead { _ in hold.wait() }
+            var indicated = false
+            let watch = controller.objectWillChange.sink { _ in
+                indicated = indicated || controller.micMuteIndicated
+            }
+            defer { watch.cancel() }
+            audio.notifyOutputLayoutChanged()
+            try await wait("Every channel watched") { monitor.coversInput }
+            try await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertFalse(controller.micMuteIndicated, "Shown before the input was read again")
+
+            hold.release()
+            if unmutedWhileUnwatched {
+                try await wait("Missed unmute found") { controller.micMuteState == .mixed }
+                XCTAssertFalse(controller.micMuteIndicated)
+                XCTAssertFalse(indicated, "The live microphone was shown as muted")
+            } else {
+                try await wait("Confirmed mute shown") { controller.micMuteIndicated }
+            }
+        }
+    }
+
+    func testRetryKeepsTheIndicatorHiddenUntilTheInputIsReadAgain() async throws {
+        let audio = SimulatedAudio(channels: [micA: Array(repeating: true, count: 6)])
+        audio.failListener(on: 6, times: 1)
+        let controller = makeController(audio, defaults: try makeDefaults())
+        controller.refreshInput()
+        try await wait("Mute read") { controller.micMuted }
+        let hold = ProbeHold()
+        defer { hold.release() }
+        audio.onRead { _ in hold.wait() }
+        let monitor = makeMonitor(audio, controller, retry: 5_000_000)
+        defer { monitor.stop() }
+        monitor.start()
+        XCTAssertFalse(monitor.coversInput)
+        try await wait("Every channel watched") { monitor.coversInput }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(controller.micMuted)
+        XCTAssertFalse(controller.micMuteIndicated, "Shown before the input was read again")
+        hold.release()
+        try await wait("Confirmed mute shown") { controller.micMuteIndicated }
+    }
+
     func testListenersFollowTheDefaultDevice() async throws {
         let audio = SimulatedAudio(channels: [micA: [true, true], micB: [false, false, false]])
         let controller = makeController(audio, defaults: try makeDefaults())
@@ -386,6 +530,32 @@ final class AudioReliabilityTests: XCTestCase {
         }
         let agreeing = try XCTUnwrap(focus("{\"storeAssertionRecords\":[\(dnd),\(dnd)]}"))
         XCTAssertEqual(agreeing.toggleTarget, "Do Not Disturb")
+    }
+
+    func testConflictingFocusNamesHaveNoToggleTargetInAnyOrder() throws {
+        func status(_ mode: String, _ names: [String]) throws -> FocusStatus {
+            let configs = names.map { "{\"modeConfigurations\":{\"\(mode)\":{\"mode\":{\"name\":\"\($0)\"}}}}" }
+            let assertions = "{\"data\":[{\"storeAssertionRecords\":[\(record(mode))]}]}"
+            return try XCTUnwrap(FocusModeParser.parse(
+                assertionsData: Data(assertions.utf8),
+                modesData: Data("{\"data\":[\(configs.joined(separator: ","))]}".utf8)
+            ))
+        }
+        let work = "com.apple.focus.work"
+        for mode in [FocusModeParser.defaultModeID, "com.apple.sleep.sleep-mode", work] {
+            for names in [
+                ["Do Not Disturb", "Sleep"], ["Sleep", "Do Not Disturb"],
+                ["Sleep", "Do Not Disturb", "Sleep"], ["Do Not Disturb", "Sleep", "Do Not Disturb"],
+            ] {
+                let conflicting = try status(mode, names)
+                XCTAssertTrue(conflicting.isActive)
+                XCTAssertEqual(conflicting.modeIdentifier, mode)
+                XCTAssertNil(conflicting.modeName, "\(mode) \(names)")
+                XCTAssertNil(conflicting.toggleTarget, "\(mode) \(names)")
+            }
+        }
+        XCTAssertEqual(try status(work, ["Work", "Work"]).toggleTarget, "Work")
+        XCTAssertEqual(try status(work, ["", "Work"]).toggleTarget, "Work")
     }
 
     func testMalformedFocusRecordsAreUnreadableNotOff() throws {
