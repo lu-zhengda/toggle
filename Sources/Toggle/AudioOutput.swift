@@ -211,8 +211,35 @@ enum AudioOutput {
         return status == noErr
     }
 
+    static func deviceUID(_ id: AudioDeviceID) -> String? {
+        guard id != 0 else { return nil }
+        var addr = address(kAudioDevicePropertyDeviceUID)
+        var cfUID: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let status = AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &cfUID)
+        guard status == noErr, let uid = cfUID?.takeRetainedValue() as String?, !uid.isEmpty else {
+            return nil
+        }
+        return uid
+    }
+
+    static func outputDeviceID(forUID uid: String) -> AudioDeviceID? {
+        guard !uid.isEmpty else { return nil }
+        return allDeviceIDs().first {
+            hasStreams($0, scope: kAudioObjectPropertyScopeOutput) && deviceUID($0) == uid
+        }
+    }
+
     static func outputMuteState(deviceID: AudioDeviceID = currentDeviceID()) -> AudioMuteState {
         muteState(deviceID: deviceID, scope: kAudioObjectPropertyScopeOutput)
+    }
+
+    /// Reads mute state for the specific output device identified by stable UID,
+    /// even when another device is currently the default output.
+    static func outputMuteState(deviceUID uid: String) -> AudioMuteState {
+        guard let id = outputDeviceID(forUID: uid) else { return .unavailable }
+        let state = outputMuteState(deviceID: id)
+        return deviceUID(id) == uid ? state : .unavailable
     }
 
     static func inputMuteState(deviceID: AudioDeviceID = currentInputDeviceID()) -> AudioMuteState {
@@ -221,6 +248,26 @@ enum AudioOutput {
 
     static func setOutputMuted(_ muted: Bool, deviceID: AudioDeviceID = currentDeviceID()) -> MuteWrite {
         setMute(muted, deviceID: deviceID, scope: kAudioObjectPropertyScopeOutput)
+    }
+
+    /// Writes mute only to the specific output device identified by stable UID,
+    /// re-verifying the UID before every channel write so a recycled ID cannot
+    /// touch another device.
+    static func setOutputMuted(_ muted: Bool, deviceUID uid: String) -> MuteWrite {
+        guard let id = outputDeviceID(forUID: uid) else { return .notAttempted }
+        let addresses = muteAddresses(id, scope: kAudioObjectPropertyScopeOutput)
+        guard !addresses.isEmpty else { return .notAttempted }
+        return writeMute(
+            addresses,
+            isDefault: { deviceUID(id) == uid },
+            write: { address in
+                var addr = address
+                var raw: UInt32 = muted ? 1 : 0
+                return AudioObjectSetPropertyData(
+                    id, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &raw
+                ) == noErr
+            }
+        )
     }
 
     static func setInputMuted(_ muted: Bool, deviceID: AudioDeviceID = currentInputDeviceID()) -> MuteWrite {

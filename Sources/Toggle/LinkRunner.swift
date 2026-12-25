@@ -20,6 +20,7 @@ final class LinkRunner {
     private var pausedUntil: UInt64?
     private var defaultMoved = false
     private let controller: SystemController
+    private let scenes: SceneController?
     private let defaults: UserDefaults
     private let probes: [RefreshProbe]?
     private let patienceNanoseconds: UInt64
@@ -27,6 +28,7 @@ final class LinkRunner {
 
     init(
         controller: SystemController,
+        scenes: SceneController? = nil,
         defaults: UserDefaults = .standard,
         probes: [RefreshProbe]? = nil,
         patienceNanoseconds: UInt64 = 20_000_000_000,
@@ -38,6 +40,7 @@ final class LinkRunner {
         self.cancelPauseNanoseconds = cancelPauseNanoseconds
         self.now = now
         self.controller = controller
+        self.scenes = scenes
         self.defaults = defaults
         self.probes = probes
         self.patienceNanoseconds = patienceNanoseconds
@@ -153,13 +156,18 @@ final class LinkRunner {
             fail("Couldn’t read \(id.title).", id)
             return nil
         }
-        return LinkStep.plan(
+        let step = LinkStep.plan(
             link,
             isOn: ToggleActions.isOn(id, controller: controller),
             muteState: muteState,
             airDropMode: controller.airDropMode,
             timed: controller.temporary[id] != nil
         )
+        if case .session = step, let conflict = scenes?.temporaryTimerConflict(for: id) {
+            fail(conflict, id)
+            return nil
+        }
+        return step
     }
 
     private func apply(_ step: LinkStep, for link: ToggleLink, generation: Int) async {
@@ -200,22 +208,25 @@ final class LinkRunner {
         }
     }
 
-    /// Waits out an edit that shares the control's resource, then reads the
-    /// control. A read that a new edit overtook is taken again.
+    /// Waits out an edit that shares the control's resource, or a scene that is
+    /// being applied or restored, then reads the control. A read that a new edit
+    /// or scene overtook is taken again.
     private func read(_ id: ToggleID) async -> FreshRead {
         let start = DispatchTime.now().uptimeNanoseconds
         var waited: UInt64 { DispatchTime.now().uptimeNanoseconds - start }
         while waited < patienceNanoseconds {
-            guard ActionGate.accepts(id.actionKey, while: controller.busyActions) else {
+            guard isFree(id) else {
                 try? await Task.sleep(nanoseconds: 25_000_000)
                 continue
             }
             let read = await controller.fresh(id, probes: probes)
-            if read != .superseded, ActionGate.accepts(id.actionKey, while: controller.busyActions) {
-                return read
-            }
+            if read != .superseded, isFree(id) { return read }
         }
         return .superseded
+    }
+
+    private func isFree(_ id: ToggleID) -> Bool {
+        scenes?.isBusy != true && ActionGate.accepts(id.actionKey, while: controller.busyActions)
     }
 
     /// Cancelling a link prompt drops everything already queued and pauses new

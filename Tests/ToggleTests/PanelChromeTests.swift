@@ -919,18 +919,29 @@ final class PanelChromeTests: XCTestCase {
         mode: PanelViewMode
     ) throws -> Bool {
         let headers = placedHeaders(frames, mode: mode)
-        let header = try XCTUnwrap(
+        let first = try XCTUnwrap(
             headers.min { $0.value.minY < $1.value.minY },
             frames.keys.sorted().joined(separator: ", ")
         )
-        let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames))
-        let title = glyphFrames(id: header.key, header: header.value, card: card, frames: frames).title
-        let anchor = CGPoint(x: min(title.maxX + 8, header.value.maxX - 2), y: title.midY)
-        func score(_ flip: Bool) -> CGFloat {
-            let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
+        let firstCard = try XCTUnwrap(cardFrame(containing: CGPoint(x: first.value.midX, y: first.value.midY), in: frames))
+        let firstTitle = glyphFrames(id: first.key, header: first.value, card: firstCard, frames: frames).title
+        func headerScore(_ header: (key: String, value: CGRect), probe: PanelSnapshot) -> CGFloat {
+            guard let card = cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames) else {
+                return 0
+            }
+            let glyphs = glyphFrames(id: header.key, header: header.value, card: card, frames: frames)
+            let title = glyphs.title
+            let anchor = CGPoint(x: min(title.maxX + 8, header.value.maxX - 2), y: title.midY)
             guard let base = probe.color(at: anchor) else { return 0 }
+            let clearEnd = (glyphs.icons?.minX ?? glyphs.chevron?.minX ?? header.value.maxX) - 6
+            if clearEnd > anchor.x + 8 {
+                let clearMid = CGPoint(x: (anchor.x + clearEnd) / 2, y: title.midY)
+                if let sample = probe.color(at: clearMid), channelDelta(base, sample) > 4 {
+                    return 0
+                }
+            }
             var best: CGFloat = 0
-            let band = header.value.insetBy(dx: 0, dy: -8)
+            let band = header.value.insetBy(dx: 0, dy: -2)
             var y = band.minY
             while y < band.maxY {
                 var x = title.minX
@@ -942,16 +953,20 @@ final class PanelChromeTests: XCTestCase {
                 }
                 y += 2
             }
-            return best
+            return min(best, 40)
+        }
+        func score(_ flip: Bool) -> CGFloat {
+            let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
+            return headers.reduce(0) { $0 + headerScore($1, probe: probe) }
         }
         let upright = score(false)
         let flipped = score(true)
         if upright >= flipped, upright > 8 { return false }
         if flipped > 8 { return true }
-        let suffix = String(header.key.dropFirst("header-".count))
+        let suffix = String(first.key.dropFirst("header-".count))
         let measured = frames["header-title-" + suffix]
         XCTFail(
-            "could not orient upright \(upright) flipped \(flipped) title \(title) measured \(String(describing: measured)) card \(cardContrast(rep: rep, scale: scale, card: card)) spread \(imageSpread(rep)) px \(rep.pixelsWide)x\(rep.pixelsHigh) keys \(frames.keys.sorted().prefix(8).joined(separator: ","))"
+            "could not orient upright \(upright) flipped \(flipped) title \(firstTitle) measured \(String(describing: measured)) card \(cardContrast(rep: rep, scale: scale, card: firstCard)) spread \(imageSpread(rep)) px \(rep.pixelsWide)x\(rep.pixelsHigh) keys \(frames.keys.sorted().prefix(8).joined(separator: ","))"
         )
         return false
     }

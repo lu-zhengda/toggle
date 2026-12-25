@@ -45,6 +45,19 @@ Extensions, on always means shown.
 Each control shows its own progress. Unrelated controls stay available.
 Failures remain visible until dismissed, retried, or resolved.
 
+## Scenes
+
+Switch multiple settings at once from the Scenes strip at the top of the panel
+(**Share**, **Focus**, and **Night** out of the box), or create custom scenes
+from the Scenes drawer. Right-click any scene to pick a duration (`15m`, `30m`,
+`1h`, `2h`, or `Indefinitely`).
+
+Before changing anything, Toggle snapshots each setting's live state and only
+writes settings that differ. Ending a scene — in one click, when its timer
+expires, on quit, or after an unexpected exit — restores only what the scene
+changed and leaves any manual overrides untouched. Scene Keep Awake uses its
+own power assertion so standalone Keep Awake stays intact.
+
 ## Energy
 
 The header shows how much power the Mac is drawing right now. On battery it
@@ -144,7 +157,8 @@ Toggle accepts up to 16 links at a time and processes them in order. Cancelling
 a link prompt drops queued links and pauses new ones until links stay quiet for
 a few seconds. Toggle reports overflow, unknown links and failed changes in the
 panel. If a timer failed to restore a setting, retry the restore before starting
-another timer for it.
+another timer for it. Toggle refuses a timed link while a scene holds the same
+setting. Links cannot start or end scenes.
 
 ## Install
 

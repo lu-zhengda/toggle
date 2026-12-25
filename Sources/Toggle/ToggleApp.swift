@@ -9,10 +9,11 @@ struct ToggleApp: App {
             ContentView(
                 controller: delegate.controller,
                 panel: delegate.panel,
+                scenes: delegate.scenes,
                 openSettings: delegate.openSettings
             )
         } label: {
-            MenuBarLabel(controller: delegate.controller)
+            MenuBarLabel(controller: delegate.controller, scenes: delegate.scenes)
         }
         .menuBarExtraStyle(.window)
     }
@@ -22,19 +23,28 @@ struct ToggleApp: App {
 final class ToggleDelegate: NSObject, NSApplicationDelegate {
     let controller = SystemController()
     let panel = TogglePanelModel()
+    lazy var scenes = SceneController(onSystemChange: { [weak controller] in
+        controller?.refresh()
+    })
     private var keyboardPanel: KeyboardPanel?
-    private lazy var links = LinkRunner(controller: controller)
+    private lazy var links = LinkRunner(controller: controller, scenes: scenes)
     private lazy var recovery = Task { [controller] in await controller.recoverSessions() }
+    private lazy var sceneRecovery = Task { [scenes] in await scenes.recoverScene() }
+    private lazy var restored = Task { [recovery, sceneRecovery] in
+        await recovery.value
+        await sceneRecovery.value
+    }
 
-    /// A link can launch the app, so it may arrive before launch finishes.
-    /// It waits for interrupted timers to be restored before it changes anything.
+    /// A link can launch the app, so it may arrive before launch finishes. It waits
+    /// for interrupted timers and scenes to be restored before it changes anything.
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls { links.open(url, after: recovery) }
+        for url in urls { links.open(url, after: restored) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        _ = recovery
+        _ = restored
         controller.energy.recover()
+        scenes.startClockObservers()
         controller.startMonitoring()
         ShortcutRegistration.shared.start { [weak self] in self?.toggleKeyboardPanel() }
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -60,16 +70,18 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard controller.hasPendingSessions else { return .terminateNow }
+        guard controller.hasPendingSessions || scenes.hasPendingScene else { return .terminateNow }
         Task {
-            await recovery.value
+            await restored.value
             await controller.finishSessions()
+            await scenes.finishForTermination()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        scenes.stopClockObservers()
         controller.stopMonitoring()
         controller.energy.resumeAll()
         ShortcutRegistration.shared.stop()
@@ -92,7 +104,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let window = keyboardPanel ?? KeyboardPanel(
-            controller: controller, panel: panel,
+            controller: controller, panel: panel, scenes: scenes,
             openSettings: { [weak self] in self?.openSettings() }
         )
         keyboardPanel = window
@@ -102,13 +114,19 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
 
 private struct MenuBarLabel: View {
     @ObservedObject var controller: SystemController
+    @ObservedObject var scenes: SceneController = .preview
 
     var body: some View {
         image.accessibilityLabel(label)
     }
 
     private var image: Image {
-        if controller.feedback?.isError == true { return Image(systemName: "exclamationmark.triangle.fill") }
+        if controller.feedback?.isError == true || scenes.feedback?.isError == true {
+            return Image(systemName: "exclamationmark.triangle.fill")
+        }
+        if let active = scenes.active {
+            return Image(systemName: active.needsRetry ? "exclamationmark.triangle.fill" : active.symbol)
+        }
         if controller.temporary[.presentation]?.needsRetry == false { return Image(systemName: "rectangle.on.rectangle") }
         if controller.keepAwake { return Image(systemName: "cup.and.saucer.fill") }
         if controller.micMuteIndicated { return Image(systemName: "mic.slash.fill") }
@@ -117,7 +135,10 @@ private struct MenuBarLabel: View {
 
     private var label: String {
         var parts = ["Toggle"]
-        if controller.feedback?.isError == true { parts.append("Action failed") }
+        if controller.feedback?.isError == true || scenes.feedback?.isError == true { parts.append("Action failed") }
+        if let active = scenes.active {
+            parts.append(active.needsRetry ? "\(active.sceneName) restore failed" : "\(active.sceneName) active")
+        }
         if controller.temporary[.presentation]?.needsRetry == false { parts.append("Presenting") }
         if controller.keepAwake { parts.append("Keep Awake is on") }
         if controller.micMuteIndicated { parts.append("Microphone is muted") }
