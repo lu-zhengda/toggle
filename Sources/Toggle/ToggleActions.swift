@@ -42,6 +42,26 @@ enum ToggleActions {
         }
     }
 
+    /// Every channel's mute state, or nil for a control that is not a mute.
+    @MainActor
+    static func muteState(_ id: ToggleID, controller: SystemController) -> AudioMuteState? {
+        switch id {
+        case .mute: controller.muteState
+        case .micMute: controller.micMuteState
+        default: nil
+        }
+    }
+
+    @MainActor
+    static func setMuted(_ target: Bool, for id: ToggleID, controller: SystemController) {
+        guard controller.canPerform(id) else { return }
+        switch id {
+        case .mute: controller.setMuted(target)
+        case .micMute: controller.setMicMuted(target)
+        default: break
+        }
+    }
+
     @MainActor
     static func subtitle(_ id: ToggleID, controller: SystemController) -> String? {
         guard controller.toggleAvailability.isEnabled(id) else { return "Unavailable" }

@@ -17,6 +17,58 @@ enum AudioMuteState: Equatable, Sendable {
     }
 }
 
+struct AudioSnapshot: Equatable, Sendable {
+    var devices: [AudioDevice]
+    var current: AudioDeviceID
+    var mute: AudioMuteState
+}
+
+/// One direction of audio as the controller uses it. Tests substitute simulated devices.
+struct AudioAccess: Sendable {
+    var devices: @Sendable () -> [AudioDevice]
+    var current: @Sendable () -> AudioDeviceID
+    var select: @Sendable (AudioDeviceID) -> Bool
+    var muteState: @Sendable (AudioDeviceID) -> AudioMuteState
+    var setMuted: @Sendable (Bool, AudioDeviceID) -> Bool
+
+    static let output = AudioAccess(
+        devices: { AudioOutput.outputDevices() },
+        current: { AudioOutput.currentDeviceID() },
+        select: { AudioOutput.setDevice($0) },
+        muteState: { AudioOutput.outputMuteState(deviceID: $0) },
+        setMuted: { AudioOutput.setOutputMuted($0, deviceID: $1) }
+    )
+
+    static let input = AudioAccess(
+        devices: { AudioOutput.inputDevices() },
+        current: { AudioOutput.currentInputDeviceID() },
+        select: { AudioOutput.setInputDevice($0) },
+        muteState: { AudioOutput.inputMuteState(deviceID: $0) },
+        setMuted: { AudioOutput.setInputMuted($0, deviceID: $1) }
+    )
+
+    /// The mute state always belongs to the device it is reported with. If the
+    /// default keeps changing, the state is unavailable rather than another device's.
+    func snapshot() -> AudioSnapshot {
+        for _ in 0..<3 {
+            let device = current()
+            let mute = muteState(device)
+            let list = devices()
+            if device == current() { return AudioSnapshot(devices: list, current: device, mute: mute) }
+        }
+        return AudioSnapshot(devices: devices(), current: current(), mute: .unavailable)
+    }
+
+    /// Writes only to `device`, and only while it is the default and readable.
+    func changeMute(to target: Bool, on device: AudioDeviceID) -> (state: AudioMuteState, succeeded: Bool) {
+        guard device != 0, device == current(), muteState(device).supported else { return (.unavailable, false) }
+        let written = setMuted(target, device)
+        let after = muteState(device)
+        guard device == current() else { return (.unavailable, false) }
+        return (after, written && after.confirms(target))
+    }
+}
+
 /// Reads and switches default audio output/input devices and mute states via CoreAudio.
 enum AudioOutput {
     private static func address(

@@ -65,8 +65,10 @@ final class SystemController: ObservableObject {
     @Published private(set) var keepAwakeChosenMinutes: Int?
     /// Advances while a timed Keep Awake session is running so the remaining-time label updates.
     @Published private(set) var keepAwakeClock = Date()
-    @Published var muted = false
-    @Published var micMuted = false
+    @Published var muteState = AudioMuteState.allUnmuted
+    @Published var micMuteState = AudioMuteState.allUnmuted
+    /// False while a change to the input's mute could go unnoticed.
+    @Published var micMuteObserved = true
     @Published var nightShift = false
     @Published var trueTone = false
     @Published var wifi = false
@@ -118,6 +120,8 @@ final class SystemController: ObservableObject {
     var bluetoothSummaryReader: @Sendable () -> BluetoothConnectionSummary = {
         BluetoothPower.connectedDeviceSummary()
     }
+    var outputAudio = AudioAccess.output
+    var inputAudio = AudioAccess.input
     var alertPresenter: @MainActor (NSAlert) -> NSApplication.ModalResponse = { alert in
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal()
@@ -135,10 +139,15 @@ final class SystemController: ObservableObject {
     @Published private(set) var lowPowerModeAvailable = false
     @Published private(set) var wifiAvailable = false
     @Published private(set) var micMuteAvailable = false
-    @Published private(set) var audioMuteSupported = true
-    @Published private(set) var micMuteSupported = true
     @Published private(set) var accessibilityGranted = false
     @Published private(set) var automationAccess = AutomationAccess.needsApproval
+
+    var muted: Bool { muteState.muted }
+    var audioMuteSupported: Bool { muteState.supported }
+    var micMuted: Bool { micMuteState.muted }
+    var micMuteSupported: Bool { micMuteState.supported }
+    /// The menu bar shows this between reads, so it must not rest on an unwatched value.
+    var micMuteIndicated: Bool { micMuted && micMuteObserved }
 
     var audioOutputName: String {
         audioDevices.first { $0.id == audioOutputID }?.name ?? "Output"
@@ -206,7 +215,7 @@ final class SystemController: ObservableObject {
     /// Re-read each toggle on its own. A probe that does not return in time is left
     /// at the last known value and applied later if it still belongs to this refresh.
     func refresh() {
-        refresh(probes: Self.liveProbes(preferredAirPodsID: airPodsPreferredID))
+        refresh(probes: liveProbes())
     }
 
     func refresh(
@@ -262,7 +271,7 @@ final class SystemController: ObservableObject {
         timeoutNanoseconds: UInt64 = ProbeTiming.budgetNanoseconds
     ) async -> FreshRead {
         let key = id.actionKey
-        let known = probes ?? Self.liveProbes(preferredAirPodsID: airPodsPreferredID)
+        let known = probes ?? liveProbes()
         let required = known.filter { ToggleID.control(for: $0.key) == id }
         guard !required.isEmpty else {
             return id.isMomentary || [.keepAwake, .presentation].contains(id) ? .current : .unreadable
@@ -306,8 +315,9 @@ final class SystemController: ObservableObject {
             onDarkMode: { [weak self] in
                 self?.refreshTargeted([RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) }])
             },
-            onAudioOutput: { [weak self] in self?.refreshTargeted(Self.outputProbes) },
-            onAudioInput: { [weak self] in self?.refreshTargeted(Self.inputProbes) },
+            onAudioOutput: { [weak self] in self?.refreshOutput() },
+            onAudioInput: { [weak self] in self?.refreshInput() },
+            onAudioInputCoverage: { [weak self] in self?.micMuteObserved = $0 },
             onLowPower: { [weak self] in
                 self?.refreshTargeted([
                     RefreshProbe(key: "lowPower") {
@@ -349,7 +359,7 @@ final class SystemController: ObservableObject {
         ))
         self.monitor = monitor
         monitor.start()
-        refreshTargeted(Self.inputProbes)
+        refreshInput()
     }
 
     func stopMonitoring() {
@@ -374,7 +384,18 @@ final class SystemController: ObservableObject {
         }
     }
 
-    static func liveProbes(preferredAirPodsID: String?) -> [RefreshProbe] {
+    func refreshOutput() { refreshTargeted(Self.outputProbes(outputAudio)) }
+    func refreshInput() { refreshTargeted(Self.inputProbes(inputAudio)) }
+
+    private func liveProbes() -> [RefreshProbe] {
+        Self.liveProbes(preferredAirPodsID: airPodsPreferredID, output: outputAudio, input: inputAudio)
+    }
+
+    static func liveProbes(
+        preferredAirPodsID: String?,
+        output: AudioAccess = .output,
+        input: AudioAccess = .input
+    ) -> [RefreshProbe] {
         [
             RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) },
             RefreshProbe(key: "desktopIcons") { SessionEffects.probe(.hideDesktopIcons) },
@@ -398,28 +419,22 @@ final class SystemController: ObservableObject {
             },
             RefreshProbe(key: "doNotDisturb") { .focus(FocusMode.currentState()) },
             RefreshProbe(key: "accessibility") { .accessibility(AXIsProcessTrusted()) },
-        ] + outputProbes + inputProbes
+        ] + outputProbes(output) + inputProbes(input)
     }
 
-    private static let outputProbes = [
-        RefreshProbe(key: "audio") {
-            .audio(devices: AudioOutput.outputDevices(), current: AudioOutput.currentDeviceID())
-        },
-        RefreshProbe(key: "mute") {
-            let state = AudioOutput.outputMuteState()
-            return .muted(state.supported ? state.muted : nil)
-        },
-    ]
+    private static func outputProbes(_ access: AudioAccess) -> [RefreshProbe] {
+        [
+            RefreshProbe(key: "audio") { .audio(devices: access.devices(), current: access.current()) },
+            RefreshProbe(key: "mute") { .mute(access.muteState(access.current())) },
+        ]
+    }
 
-    private static let inputProbes = [
-        RefreshProbe(key: "audioInput") {
-            .audioInput(devices: AudioOutput.inputDevices(), current: AudioOutput.currentInputDeviceID())
-        },
-        RefreshProbe(key: "micMute") {
-            let state = AudioOutput.inputMuteState()
-            return .micMuted(state.supported ? state.muted : nil)
-        },
-    ]
+    private static func inputProbes(_ access: AudioAccess) -> [RefreshProbe] {
+        [
+            RefreshProbe(key: "audioInput") { .audioInput(devices: access.devices(), current: access.current()) },
+            RefreshProbe(key: "micMute") { .micMute(access.muteState(access.current())) },
+        ]
+    }
 
     private func apply(_ finding: RefreshFinding) {
         switch finding {
@@ -472,18 +487,17 @@ final class SystemController: ObservableObject {
             lowPowerModeAvailable = available
             guard !busyActions.contains("lowPower") else { return }
             lowPowerMode = enabled
-        case .muted(let value):
+        case .mute(let value):
             guard !busyActions.contains("mute") else { return }
-            audioMuteSupported = value != nil
-            muted = value ?? false
+            muteState = value
         case .audio(let devices, let current):
             guard !busyActions.contains("audio") else { return }
             audioDevices = devices
             audioOutputID = current
-        case .micMuted(let value):
+        case .micMute(let value):
             guard !busyActions.contains("micMute") else { return }
-            micMuteSupported = value != nil
-            micMuted = value ?? false
+            micMuteState = value
+            if value.supported, !micMuteObserved { monitor?.recheckAudio() }
         case .audioInput(let devices, let current):
             guard !busyActions.contains("audioInput") else { return }
             audioInputDevices = devices
@@ -939,101 +953,103 @@ final class SystemController: ObservableObject {
     // MARK: - Mute
 
     func toggleMute() {
+        guard muteState.supported else {
+            showFeedback("Output doesn’t support mute.", symbol: "speaker.slash.fill", isError: true, control: .mute)
+            refreshOutput()
+            return
+        }
+        setMuted(!muted)
+    }
+
+    func setMuted(_ target: Bool) {
         guard beginAction("mute") else { return }
-        let target = !muted
         let device = audioOutputID
+        let access = outputAudio
         Task { [weak self] in
-            let outcome = await Self.offMain { () -> (supported: Bool, succeeded: Bool, actual: Bool) in
-                guard device != 0, device == AudioOutput.currentDeviceID() else { return (false, false, false) }
-                let before = AudioOutput.outputMuteState(deviceID: device)
-                guard before.supported else {
-                    return (false, false, false)
-                }
-                let ok = AudioOutput.setOutputMuted(target, deviceID: device)
-                let after = AudioOutput.outputMuteState(deviceID: device)
-                guard device == AudioOutput.currentDeviceID() else { return (false, false, false) }
-                return (after.supported, ok && after.confirms(target), after.muted)
-            }
+            let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
             guard let self else { return }
-            self.audioMuteSupported = outcome.supported
-            self.muted = outcome.supported && outcome.actual
+            self.muteState = outcome.state
             self.finishAction(
                 "mute",
                 success: outcome.succeeded,
-                successMessage: "Mute is \(outcome.actual ? "on" : "off").",
-                failureMessage: outcome.supported
+                successMessage: "Mute is \(target ? "on" : "off").",
+                failureMessage: outcome.state.supported
                     ? "Couldn’t change Mute."
                     : "Output doesn’t support mute."
             )
-            self.refreshTargeted(Self.outputProbes)
+            self.refreshOutput()
         }
     }
 
     // MARK: - Mute Mic
 
+    /// Without a readable state there is no opposite to switch to, and a guess
+    /// could open or close the microphone against the user's intent.
     func toggleMicMute() {
+        guard micMuteState.supported || !micMuteAvailable else {
+            showFeedback("Input doesn’t support mute.", symbol: "mic.slash.fill", isError: true, control: .micMute)
+            refreshInput()
+            return
+        }
+        setMicMuted(!micMuted)
+    }
+
+    func setMicMuted(_ target: Bool) {
         guard micMuteAvailable else {
             showFeedback("No audio input.", symbol: "mic.slash.fill", isError: true, control: .micMute)
             return
         }
         guard beginAction("micMute") else { return }
-        let target = !micMuted
         let device = audioInputID
+        let access = inputAudio
         Task { [weak self] in
-            let outcome = await Self.offMain { () -> (supported: Bool, succeeded: Bool, actual: Bool) in
-                guard device != 0, device == AudioOutput.currentInputDeviceID() else { return (false, false, false) }
-                let before = AudioOutput.inputMuteState(deviceID: device)
-                guard before.supported else {
-                    return (false, false, false)
-                }
-                let ok = AudioOutput.setInputMuted(target, deviceID: device)
-                let after = AudioOutput.inputMuteState(deviceID: device)
-                guard device == AudioOutput.currentInputDeviceID() else { return (false, false, false) }
-                return (after.supported, ok && after.confirms(target), after.muted)
-            }
+            let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
             guard let self else { return }
-            self.micMuteSupported = outcome.supported
-            self.micMuted = outcome.supported && outcome.actual
+            self.micMuteState = outcome.state
             self.finishAction(
                 "micMute",
                 success: outcome.succeeded,
-                successMessage: outcome.actual ? "Microphone muted." : "Microphone unmuted.",
-                failureMessage: outcome.supported
+                successMessage: target ? "Microphone muted." : "Microphone unmuted.",
+                failureMessage: outcome.state.supported
                     ? "Couldn’t change Mute Mic."
                     : "Input doesn’t support mute."
             )
-            self.refreshTargeted(Self.inputProbes)
+            self.refreshInput()
         }
     }
 
     func selectAudioInputDevice(_ id: AudioDeviceID) {
         guard beginAction("audioInput") else { return }
+        let access = inputAudio
         Task { [weak self] in
-            let outcome = await Self.offMain {
-                let success = AudioOutput.setInputDevice(id)
-                let current = AudioOutput.currentInputDeviceID()
-                let mute = AudioOutput.inputMuteState(deviceID: current)
-                return (
-                    success: success,
-                    devices: AudioOutput.inputDevices(),
-                    current: current,
-                    muted: mute.muted,
-                    muteSupported: mute.supported
-                )
-            }
-            guard let self else { return }
-            self.audioInputDevices = outcome.devices
-            self.audioInputID = outcome.current
-            self.micMuteAvailable = !outcome.devices.isEmpty
-            self.micMuteSupported = outcome.muteSupported
-            self.micMuted = outcome.muted
+            let selected = await Self.offMain { access.select(id) }
+            guard let snapshot = await self?.settledSnapshot(access, action: "audioInput"), let self else { return }
+            self.audioInputDevices = snapshot.devices
+            self.audioInputID = snapshot.current
+            self.micMuteAvailable = !snapshot.devices.isEmpty
+            self.micMuteState = snapshot.mute
             self.finishAction(
                 "audioInput",
-                success: outcome.success && outcome.current == id,
+                success: selected && snapshot.current == id,
                 successMessage: "Audio input: \(self.audioInputName).",
                 failureMessage: "Couldn’t switch audio input."
             )
+            self.refreshInput()
         }
+    }
+
+    /// A system event during the read starts a newer one, so what was read may
+    /// be out of date. Read again instead of publishing over the newer value.
+    private func settledSnapshot(_ access: AudioAccess, action: String) async -> AudioSnapshot {
+        let keys = ProbeEpoch.keysRetired(byAction: action)
+        var snapshot = AudioSnapshot(devices: [], current: 0, mute: .unavailable)
+        for _ in 0..<3 {
+            let started = keys.map(probeEpoch.captured)
+            snapshot = await Self.offMain { access.snapshot() }
+            if keys.map(probeEpoch.captured) == started { return snapshot }
+        }
+        snapshot.mute = .unavailable
+        return snapshot
     }
 
     // MARK: - Night Shift
@@ -1440,30 +1456,20 @@ final class SystemController: ObservableObject {
 
     func selectAudioDevice(_ id: AudioDeviceID) {
         guard beginAction("audio") else { return }
+        let access = outputAudio
         Task { [weak self] in
-            let outcome = await Self.offMain {
-                let success = AudioOutput.setDevice(id)
-                let current = AudioOutput.currentDeviceID()
-                let mute = AudioOutput.outputMuteState(deviceID: current)
-                return (
-                    success: success,
-                    devices: AudioOutput.outputDevices(),
-                    current: current,
-                    muted: mute.muted,
-                    muteSupported: mute.supported
-                )
-            }
-            guard let self else { return }
-            self.audioDevices = outcome.devices
-            self.audioOutputID = outcome.current
-            self.audioMuteSupported = outcome.muteSupported
-            self.muted = outcome.muted
+            let selected = await Self.offMain { access.select(id) }
+            guard let snapshot = await self?.settledSnapshot(access, action: "audio"), let self else { return }
+            self.audioDevices = snapshot.devices
+            self.audioOutputID = snapshot.current
+            self.muteState = snapshot.mute
             self.finishAction(
                 "audio",
-                success: outcome.success && outcome.current == id,
+                success: selected && snapshot.current == id,
                 successMessage: "Audio output: \(self.audioOutputName).",
                 failureMessage: "Couldn’t switch audio output."
             )
+            self.refreshOutput()
         }
     }
 

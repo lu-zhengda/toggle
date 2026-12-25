@@ -35,25 +35,40 @@ struct FocusStatus: Equatable, Sendable {
 enum FocusModeParser {
     static let defaultModeID = "com.apple.donotdisturb.mode.default"
 
+    /// Names a mode only when every active record agrees on it. Records that
+    /// conflict or lack a mode leave an active Focus with no toggle target, and
+    /// a malformed record list is unreadable rather than off.
     static func parse(assertionsData: Data, modesData: Data?) -> FocusStatus? {
         guard let root = try? JSONSerialization.jsonObject(with: assertionsData) as? [String: Any],
               let entries = root["data"] as? [[String: Any]] else {
             return nil
         }
-        let modeNames = modesData.flatMap(parseModeNames) ?? [:]
+        var identifiers = Set<String>()
+        var isActive = false
+        var isIdentified = true
         for entry in entries {
-            guard let records = entry["storeAssertionRecords"] as? [[String: Any]],
-                  !records.isEmpty else { continue }
+            guard let stored = entry["storeAssertionRecords"] else { continue }
+            guard let records = stored as? [[String: Any]] else { return nil }
             for record in records {
+                isActive = true
                 guard let details = record["assertionDetails"] as? [String: Any],
                       let identifier = details["assertionDetailsModeIdentifier"] as? String,
-                      !identifier.isEmpty else { continue }
-                let resolvedName = modeNames[identifier] ?? fallbackName(for: identifier)
-                return FocusStatus(isActive: true, modeIdentifier: identifier, modeName: resolvedName)
+                      !identifier.isEmpty else {
+                    isIdentified = false
+                    continue
+                }
+                identifiers.insert(identifier)
             }
-            return FocusStatus(isActive: true, modeIdentifier: nil, modeName: nil)
         }
-        return FocusStatus(isActive: false, modeIdentifier: nil, modeName: nil)
+        guard isIdentified, identifiers.count == 1, let identifier = identifiers.first else {
+            return FocusStatus(isActive: isActive, modeIdentifier: nil, modeName: nil)
+        }
+        let modeNames = modesData.flatMap(parseModeNames) ?? [:]
+        return FocusStatus(
+            isActive: true,
+            modeIdentifier: identifier,
+            modeName: modeNames[identifier] ?? fallbackName(for: identifier)
+        )
     }
 
     private static func parseModeNames(_ data: Data) -> [String: String] {

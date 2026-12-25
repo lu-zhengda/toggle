@@ -183,9 +183,9 @@ final class ControlsReliabilityTests: XCTestCase {
             defer { hold.release() }
             let old = [RefreshProbe(key: "micMute") {
                 hold.wait()
-                return .micMuted(false)
+                return .micMute(.allUnmuted)
             }]
-            let new = [RefreshProbe(key: "micMute") { .micMuted(true) }]
+            let new = [RefreshProbe(key: "micMute") { .micMute(.allMuted) }]
             if firstFull { controller.refresh(probes: old) } else { controller.refreshTargeted(old) }
             if secondFull { controller.refresh(probes: new) } else { controller.refreshTargeted(new) }
             for _ in 0..<100 where !controller.micMuted { try await Task.sleep(nanoseconds: 5_000_000) }
@@ -193,7 +193,7 @@ final class ControlsReliabilityTests: XCTestCase {
             hold.release()
             try await Task.sleep(nanoseconds: 80_000_000)
             XCTAssertTrue(controller.micMuted)
-            controller.refreshTargeted([RefreshProbe(key: "micMute") { .micMuted(nil) }])
+            controller.refreshTargeted([RefreshProbe(key: "micMute") { .micMute(.unavailable) }])
             for _ in 0..<100 where controller.micMuted { try await Task.sleep(nanoseconds: 5_000_000) }
             XCTAssertFalse(controller.micMuted)
             XCTAssertNil(ToggleActions.isOn(.micMute, controller: controller))
@@ -213,7 +213,7 @@ final class ControlsReliabilityTests: XCTestCase {
                     current: 10
                 )
             },
-            RefreshProbe(key: "micMute") { .micMuted(true) },
+            RefreshProbe(key: "micMute") { .micMute(.allMuted) },
             RefreshProbe(key: "doNotDisturb") {
                 .focus(FocusStatus(isActive: true, modeIdentifier: "com.apple.focus.work", modeName: "Work"))
             },
@@ -269,11 +269,11 @@ final class ControlsReliabilityTests: XCTestCase {
         let controller = SystemController()
         defer { hold.release() }
 
-        controller.micMuted = true
+        controller.micMuteState = .allMuted
         controller.refreshTargeted([
             RefreshProbe(key: "micMute") {
                 hold.wait()
-                return .micMuted(false)
+                return .micMute(.allUnmuted)
             },
         ])
         controller.retireProbes(for: "audioInput")

@@ -1,5 +1,4 @@
 import AppKit
-import CoreAudio
 import CoreWLAN
 import Foundation
 import IOBluetooth
@@ -13,6 +12,7 @@ final class SystemMonitor: NSObject {
         var onDarkMode: @MainActor @Sendable () -> Void
         var onAudioOutput: @MainActor @Sendable () -> Void
         var onAudioInput: @MainActor @Sendable () -> Void
+        var onAudioInputCoverage: @MainActor @Sendable (Bool) -> Void
         var onLowPower: @MainActor @Sendable () -> Void
         var onDisplays: @MainActor @Sendable () -> Void
         var onWiFi: @MainActor @Sendable () -> Void
@@ -22,7 +22,6 @@ final class SystemMonitor: NSObject {
 
     private let handlers: Handlers
     private var started = false
-    private let audioQueue = DispatchQueue(label: "toggle.audio-monitor")
 
     private var defaultTokens: [NSObjectProtocol] = []
     private var distributedTokens: [NSObjectProtocol] = []
@@ -32,14 +31,15 @@ final class SystemMonitor: NSObject {
     private var focusSource: DispatchSourceFileSystemObject?
     private var focusDescriptor: Int32 = -1
 
-    private var systemAudioListeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
-    private var watchedOutputDevice: AudioDeviceID = 0
-    private var outputDeviceListeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
-    private var watchedInputDevice: AudioDeviceID = 0
-    private var inputDeviceListeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private let audio: AudioMonitor
 
     init(handlers: Handlers) {
         self.handlers = handlers
+        audio = AudioMonitor(handlers: AudioMonitor.Handlers(
+            onOutput: handlers.onAudioOutput,
+            onInput: handlers.onAudioInput,
+            onInputCoverage: handlers.onAudioInputCoverage
+        ))
         super.init()
     }
 
@@ -47,7 +47,7 @@ final class SystemMonitor: NSObject {
         guard !started else { return }
         started = true
         installNotificationObservers()
-        installAudioListeners()
+        audio.start()
         installWiFiObserver()
         installBluetoothObserver()
         installFocusObserver()
@@ -73,8 +73,10 @@ final class SystemMonitor: NSObject {
         focusSource?.cancel()
         focusSource = nil
         focusDescriptor = -1
-        removeAudioListeners()
+        audio.stop()
     }
+
+    func recheckAudio() { audio.recheck() }
 
     private func installNotificationObservers() {
         let onDarkMode = handlers.onDarkMode
@@ -192,121 +194,6 @@ final class SystemMonitor: NSObject {
         }
         focusSource = source
         source.resume()
-    }
-
-    // MARK: - CoreAudio listeners
-
-    private func installAudioListeners() {
-        let systemObject = AudioObjectID(kAudioObjectSystemObject)
-        let selectors: [AudioObjectPropertySelector] = [
-            kAudioHardwarePropertyDevices,
-            kAudioHardwarePropertyDefaultOutputDevice,
-            kAudioHardwarePropertyDefaultInputDevice,
-        ]
-        for selector in selectors {
-            var addr = AudioObjectPropertyAddress(
-                mSelector: selector,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.started else { return }
-                    self.rebindDeviceListeners()
-                    self.handlers.onAudioOutput()
-                    self.handlers.onAudioInput()
-                }
-            }
-            if AudioObjectAddPropertyListenerBlock(systemObject, &addr, audioQueue, block) == noErr {
-                systemAudioListeners.append((addr, block))
-            }
-        }
-        rebindDeviceListeners()
-    }
-
-    private func rebindDeviceListeners(force: Bool = false) {
-        let currentOutput = AudioOutput.currentDeviceID()
-        if force || currentOutput != watchedOutputDevice {
-            removeDeviceListeners(deviceID: watchedOutputDevice, list: &outputDeviceListeners)
-            watchedOutputDevice = currentOutput
-            if force || currentOutput != 0 {
-                attachMuteListeners(
-                    deviceID: currentOutput,
-                    scope: kAudioObjectPropertyScopeOutput,
-                    list: &outputDeviceListeners,
-                    callback: handlers.onAudioOutput
-                )
-            }
-        }
-
-        let currentInput = AudioOutput.currentInputDeviceID()
-        if force || currentInput != watchedInputDevice {
-            removeDeviceListeners(deviceID: watchedInputDevice, list: &inputDeviceListeners)
-            watchedInputDevice = currentInput
-            if force || currentInput != 0 {
-                attachMuteListeners(
-                    deviceID: currentInput,
-                    scope: kAudioObjectPropertyScopeInput,
-                    list: &inputDeviceListeners,
-                    callback: handlers.onAudioInput
-                )
-            }
-        }
-    }
-
-    private func attachMuteListeners(
-        deviceID: AudioDeviceID,
-        scope: AudioObjectPropertyScope,
-        list: inout [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)],
-        callback: @escaping @MainActor @Sendable () -> Void
-    ) {
-        let configuration = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: scope,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let addresses = [configuration] + AudioOutput.muteAddresses(deviceID, scope: scope)
-        for var addr in addresses where AudioObjectHasProperty(deviceID, &addr) {
-            let topologyChanged = addr.mSelector == kAudioDevicePropertyStreamConfiguration
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.started else { return }
-                    if topologyChanged { self.rebindDeviceListeners(force: true) }
-                    callback()
-                }
-            }
-            if AudioObjectAddPropertyListenerBlock(deviceID, &addr, audioQueue, block) == noErr {
-                list.append((addr, block))
-            }
-        }
-    }
-
-    private func removeDeviceListeners(
-        deviceID: AudioDeviceID,
-        list: inout [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)]
-    ) {
-        guard deviceID != 0 else {
-            list.removeAll()
-            return
-        }
-        for (addr, block) in list {
-            var copy = addr
-            _ = AudioObjectRemovePropertyListenerBlock(deviceID, &copy, audioQueue, block)
-        }
-        list.removeAll()
-    }
-
-    private func removeAudioListeners() {
-        let systemObject = AudioObjectID(kAudioObjectSystemObject)
-        for (addr, block) in systemAudioListeners {
-            var copy = addr
-            _ = AudioObjectRemovePropertyListenerBlock(systemObject, &copy, audioQueue, block)
-        }
-        systemAudioListeners.removeAll()
-        removeDeviceListeners(deviceID: watchedOutputDevice, list: &outputDeviceListeners)
-        watchedOutputDevice = 0
-        removeDeviceListeners(deviceID: watchedInputDevice, list: &inputDeviceListeners)
-        watchedInputDevice = 0
     }
 }
 

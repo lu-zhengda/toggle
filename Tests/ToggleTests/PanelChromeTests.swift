@@ -319,7 +319,7 @@ final class PanelChromeTests: XCTestCase {
                         current: 42
                     )
                 },
-                RefreshProbe(key: "micMute") { .micMuted(true) },
+                RefreshProbe(key: "micMute") { .micMute(.allMuted) },
                 RefreshProbe(key: "doNotDisturb") {
                     .focus(FocusStatus(isActive: true, modeIdentifier: "com.apple.sleep.sleep-mode", modeName: "Sleep"))
                 },

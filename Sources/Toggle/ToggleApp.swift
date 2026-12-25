@@ -111,7 +111,7 @@ private struct MenuBarLabel: View {
         if controller.feedback?.isError == true { return Image(systemName: "exclamationmark.triangle.fill") }
         if controller.temporary[.presentation]?.needsRetry == false { return Image(systemName: "rectangle.on.rectangle") }
         if controller.keepAwake { return Image(systemName: "cup.and.saucer.fill") }
-        if controller.micMuted { return Image(systemName: "mic.slash.fill") }
+        if controller.micMuteIndicated { return Image(systemName: "mic.slash.fill") }
         return Image(nsImage: ToggleMark.menuBarImage)
     }
 
@@ -120,7 +120,7 @@ private struct MenuBarLabel: View {
         if controller.feedback?.isError == true { parts.append("Action failed") }
         if controller.temporary[.presentation]?.needsRetry == false { parts.append("Presenting") }
         if controller.keepAwake { parts.append("Keep Awake is on") }
-        if controller.micMuted { parts.append("Microphone is muted") }
+        if controller.micMuteIndicated { parts.append("Microphone is muted") }
         return parts.joined(separator: ", ")
     }
 }

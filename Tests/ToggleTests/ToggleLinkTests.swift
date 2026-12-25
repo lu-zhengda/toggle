@@ -450,7 +450,7 @@ final class LinkRunnerTests: XCTestCase {
 
     func testFreshReadNeedsBothAudioProbesBeforePublishing() async throws {
         let rig = try makeRig()
-        let mute = RefreshProbe(key: "mute") { .muted(true) }
+        let mute = RefreshProbe(key: "mute") { .mute(.allMuted) }
         let failed = await rig.controller.fresh(.mute, probes: [mute, RefreshProbe(key: "audio") { .unreadable }])
         XCTAssertEqual(failed, .unreadable)
         XCTAssertFalse(rig.controller.muted)
@@ -464,7 +464,7 @@ final class LinkRunnerTests: XCTestCase {
         XCTAssertEqual(ToggleActions.isOn(.mute, controller: rig.controller), true)
 
         let unsupported = await rig.controller.fresh(.mute, probes: [
-            RefreshProbe(key: "mute") { .muted(nil) },
+            RefreshProbe(key: "mute") { .mute(.unavailable) },
             RefreshProbe(key: "audio") { .audio(devices: [], current: 43) },
         ])
         XCTAssertEqual(unsupported, .current)
@@ -542,7 +542,7 @@ final class LinkRunnerTests: XCTestCase {
         let mic = AudioDevice(id: .max - 1, name: "Desk Mic")
         let probes = [
             RefreshProbe(key: "audioInput") { .audioInput(devices: [mic], current: mic.id) },
-            RefreshProbe(key: "micMute") { .micMuted(true) },
+            RefreshProbe(key: "micMute") { .micMute(.allMuted) },
         ]
         let link = try XCTUnwrap(URL(string: "toggle://mute-mic/on"))
         await runner(probes).run(link)
@@ -558,7 +558,7 @@ final class LinkRunnerTests: XCTestCase {
 
         await runner([
             RefreshProbe(key: "audioInput") { .audioInput(devices: [], current: 0) },
-            RefreshProbe(key: "micMute") { .micMuted(nil) },
+            RefreshProbe(key: "micMute") { .micMute(.unavailable) },
         ]).run(link)
         XCTAssertEqual(rig.controller.failures.map(\.message), ["Mute Mic unavailable."])
         XCTAssertEqual(prompts, [])

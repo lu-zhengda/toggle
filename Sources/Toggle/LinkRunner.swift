@@ -131,9 +131,15 @@ final class LinkRunner {
             fail("Restore \(id.title) before starting another timer.", id)
             return nil
         }
+        let muteState = ToggleActions.muteState(id, controller: controller)
+        if muteState == .unavailable {
+            fail("Couldn’t read \(id.title).", id)
+            return nil
+        }
         return LinkStep.plan(
             link,
             isOn: ToggleActions.isOn(id, controller: controller),
+            muteState: muteState,
             airDropMode: controller.airDropMode,
             timed: controller.temporary[id] != nil
         )
@@ -163,6 +169,8 @@ final class LinkRunner {
             await controller.startSession(setting, until: Date().addingTimeInterval(TimeInterval(minutes) * 60))
         case .airDrop(let mode):
             controller.setAirDrop(mode)
+        case .mute(let target):
+            ToggleActions.setMuted(target, for: id, controller: controller)
         }
         let start = DispatchTime.now().uptimeNanoseconds
         while controller.isBusy(id), DispatchTime.now().uptimeNanoseconds - start < patienceNanoseconds {
