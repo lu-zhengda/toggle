@@ -17,6 +17,29 @@ enum AudioMuteState: Equatable, Sendable {
     }
 }
 
+/// How far a mute write got before it ended.
+enum MuteWrite: Equatable, Sendable {
+    /// No channel was touched, so the request can move to another device.
+    case notAttempted
+    /// At least one channel was tried, but not every channel accepted the value.
+    case partial
+    case complete
+}
+
+struct MuteChange: Equatable, Sendable {
+    enum Result: Equatable, Sendable {
+        case confirmed, failed
+        /// Another device became the default before anything was written.
+        case moved
+        /// Another device became the default after a write was tried. The first
+        /// device may have changed, so the request must not be repeated on the next.
+        case interrupted
+    }
+
+    var state: AudioMuteState
+    var result: Result
+}
+
 struct AudioSnapshot: Equatable, Sendable {
     var devices: [AudioDevice]
     var current: AudioDeviceID
@@ -29,7 +52,7 @@ struct AudioAccess: Sendable {
     var current: @Sendable () -> AudioDeviceID
     var select: @Sendable (AudioDeviceID) -> Bool
     var muteState: @Sendable (AudioDeviceID) -> AudioMuteState
-    var setMuted: @Sendable (Bool, AudioDeviceID) -> Bool
+    var setMuted: @Sendable (Bool, AudioDeviceID) -> MuteWrite
 
     static let output = AudioAccess(
         devices: { AudioOutput.outputDevices() },
@@ -70,21 +93,20 @@ struct AudioAccess: Sendable {
     }
 
     /// Writes only to `device`, and only while it is readable and still the
-    /// default after that read. `moved` means another device had taken over
-    /// before anything was written.
-    func changeMute(
-        to target: Bool, on device: AudioDeviceID
-    ) -> (state: AudioMuteState, succeeded: Bool, moved: Bool) {
-        guard device != 0 else { return (.unavailable, false, false) }
-        guard device == current() else { return (.unavailable, false, true) }
+    /// default after that read.
+    func changeMute(to target: Bool, on device: AudioDeviceID) -> MuteChange {
+        guard device != 0 else { return MuteChange(state: .unavailable, result: .failed) }
+        guard device == current() else { return MuteChange(state: .unavailable, result: .moved) }
         let before = muteState(device)
-        guard device == current() else { return (.unavailable, false, true) }
-        guard before.supported else { return (.unavailable, false, false) }
-        if before.confirms(target) { return (before, true, false) }
+        guard device == current() else { return MuteChange(state: .unavailable, result: .moved) }
+        guard before.supported else { return MuteChange(state: .unavailable, result: .failed) }
+        if before.confirms(target) { return MuteChange(state: before, result: .confirmed) }
         let written = setMuted(target, device)
         let after = muteState(device)
-        guard device == current() else { return (.unavailable, false, !written) }
-        return (after, written && after.confirms(target), false)
+        guard device == current() else {
+            return MuteChange(state: .unavailable, result: written == .notAttempted ? .moved : .interrupted)
+        }
+        return MuteChange(state: after, result: written == .complete && after.confirms(target) ? .confirmed : .failed)
     }
 }
 
@@ -197,13 +219,11 @@ enum AudioOutput {
         muteState(deviceID: deviceID, scope: kAudioObjectPropertyScopeInput)
     }
 
-    @discardableResult
-    static func setOutputMuted(_ muted: Bool, deviceID: AudioDeviceID = currentDeviceID()) -> Bool {
+    static func setOutputMuted(_ muted: Bool, deviceID: AudioDeviceID = currentDeviceID()) -> MuteWrite {
         setMute(muted, deviceID: deviceID, scope: kAudioObjectPropertyScopeOutput)
     }
 
-    @discardableResult
-    static func setInputMuted(_ muted: Bool, deviceID: AudioDeviceID = currentInputDeviceID()) -> Bool {
+    static func setInputMuted(_ muted: Bool, deviceID: AudioDeviceID = currentInputDeviceID()) -> MuteWrite {
         setMute(muted, deviceID: deviceID, scope: kAudioObjectPropertyScopeInput)
     }
 
@@ -270,18 +290,36 @@ enum AudioOutput {
         }
     }
 
-    private static func setMute(_ muted: Bool, deviceID id: AudioDeviceID, scope: AudioObjectPropertyScope) -> Bool {
-        let addresses = muteAddresses(id, scope: scope)
-        let isInput = scope == kAudioObjectPropertyScopeInput
-        /// Finding the mute elements takes time too, so check the default last.
-        guard !addresses.isEmpty, id == (isInput ? currentInputDeviceID() : currentDeviceID()) else { return false }
-        var raw: UInt32 = muted ? 1 : 0
-        var succeeded = true
-        for var addr in addresses {
-            if AudioObjectSetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &raw) != noErr {
-                succeeded = false
-            }
+    /// Checks the default again before every channel, because it can move
+    /// between two writes. Channels after that point are left alone.
+    static func writeMute(
+        _ addresses: [AudioObjectPropertyAddress],
+        isDefault: () -> Bool,
+        write: (AudioObjectPropertyAddress) -> Bool
+    ) -> MuteWrite {
+        var result = MuteWrite.notAttempted
+        for addr in addresses {
+            guard isDefault() else { return result == .notAttempted ? .notAttempted : .partial }
+            let accepted = write(addr)
+            result = accepted && result != .partial ? .complete : .partial
         }
-        return succeeded
+        return result
+    }
+
+    private static func setMute(
+        _ muted: Bool, deviceID id: AudioDeviceID, scope: AudioObjectPropertyScope
+    ) -> MuteWrite {
+        let isInput = scope == kAudioObjectPropertyScopeInput
+        return writeMute(
+            muteAddresses(id, scope: scope),
+            isDefault: { id == (isInput ? currentInputDeviceID() : currentDeviceID()) },
+            write: { address in
+                var addr = address
+                var raw: UInt32 = muted ? 1 : 0
+                return AudioObjectSetPropertyData(
+                    id, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &raw
+                ) == noErr
+            }
+        )
     }
 }

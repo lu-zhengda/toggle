@@ -971,9 +971,11 @@ final class SystemController: ObservableObject {
         setMuted(!muted)
     }
 
-    /// Acts only on the device whose state was last read. If another one has
-    /// become the default, nothing is written: `onMoved` runs instead of
+    /// Acts only on the device whose state was last read. If another one becomes
+    /// the default before anything is written, `onMoved` runs instead of
     /// reporting a failure, so a link can read the new device and try again.
+    /// Once a channel has been tried, the change is reported and never repeated
+    /// on the new device.
     func setMuted(_ target: Bool, onMoved: (@MainActor () -> Void)? = nil) {
         guard beginAction("mute") else { return }
         let device = audioOutputID
@@ -982,7 +984,7 @@ final class SystemController: ObservableObject {
             let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
             guard let self else { return }
             self.muteState = outcome.state
-            if outcome.moved, let onMoved {
+            if outcome.result == .moved, let onMoved {
                 self.endAction("mute")
                 self.refreshOutput()
                 onMoved()
@@ -990,13 +992,19 @@ final class SystemController: ObservableObject {
             }
             self.finishAction(
                 "mute",
-                success: outcome.succeeded,
+                success: outcome.result == .confirmed,
                 successMessage: "Mute is \(target ? "on" : "off").",
-                failureMessage: outcome.state.supported
-                    ? "Couldn’t change Mute."
-                    : "Output doesn’t support mute."
+                failureMessage: Self.muteFailure(outcome, title: "Mute", device: "Output")
             )
             self.refreshOutput()
+        }
+    }
+
+    private static func muteFailure(_ outcome: MuteChange, title: String, device: String) -> String {
+        switch outcome.result {
+        case .moved, .interrupted: "\(device) changed before \(title) finished."
+        case .confirmed, .failed:
+            outcome.state.supported ? "Couldn’t change \(title)." : "\(device) doesn’t support mute."
         }
     }
 
@@ -1026,7 +1034,7 @@ final class SystemController: ObservableObject {
             let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
             guard let self else { return }
             self.micMuteState = outcome.state
-            if outcome.moved, let onMoved {
+            if outcome.result == .moved, let onMoved {
                 self.endAction("micMute")
                 self.refreshInput()
                 onMoved()
@@ -1034,11 +1042,9 @@ final class SystemController: ObservableObject {
             }
             self.finishAction(
                 "micMute",
-                success: outcome.succeeded,
+                success: outcome.result == .confirmed,
                 successMessage: target ? "Microphone muted." : "Microphone unmuted.",
-                failureMessage: outcome.state.supported
-                    ? "Couldn’t change Mute Mic."
-                    : "Input doesn’t support mute."
+                failureMessage: Self.muteFailure(outcome, title: "Mute Mic", device: "Input")
             )
             self.refreshInput()
         }

@@ -521,8 +521,8 @@ final class LinkRunnerTests: XCTestCase {
         XCTAssertTrue(rig.controller.failures.isEmpty)
     }
 
-    /// The device ids do not exist, so a press reaches the controller and
-    /// stops before it can change a real microphone.
+    /// The simulated input cannot be muted, so a press reaches the controller
+    /// and stops there. No real microphone is read or written.
     func testMuteMicLinkReadsInputAndRunsWithoutConfirmationLikeMute() async throws {
         XCTAssertEqual(ToggleID.micMute.slug, "mute-mic")
         XCTAssertEqual(
@@ -540,6 +540,16 @@ final class LinkRunnerTests: XCTestCase {
             })
         }
         let mic = AudioDevice(id: .max - 1, name: "Desk Mic")
+        rig.controller.inputAudio = AudioAccess(
+            devices: { [mic] },
+            current: { mic.id },
+            select: { _ in false },
+            muteState: { _ in .unavailable },
+            setMuted: { _, _ in
+                XCTFail("An input without mute was written")
+                return .notAttempted
+            }
+        )
         let probes = [
             RefreshProbe(key: "audioInput") { .audioInput(devices: [mic], current: mic.id) },
             RefreshProbe(key: "micMute") { .micMute(.allMuted) },

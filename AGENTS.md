@@ -166,6 +166,10 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   a read can fail. Use `AudioMuteState` when deciding, never `!micMuted`: a link
   carries its target, and an unreadable state means do nothing. Show the menu bar
   indicator only while every channel has a listener (`micMuteIndicated`).
+- **The default device can change between two channel writes.** `writeMute` checks it
+  before every channel. Once a channel has been tried, report the change and never
+  repeat it on the new device, or one unmute link opens two microphones. Tests use a
+  simulated `AudioAccess` and must never write to real audio hardware.
 - **Bluetooth off** can disconnect the user's keyboard/mouse. `toggleBluetooth()`
   shows a confirmation listing connected devices (with a "don't warn again" pref).
   Keep that guard.

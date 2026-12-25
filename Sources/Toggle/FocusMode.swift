@@ -37,8 +37,8 @@ enum FocusModeParser {
 
     /// Names a mode only when every active record agrees on it. Records that
     /// conflict or lack a mode leave an active Focus with no toggle target, as do
-    /// configurations that give the mode different names. A malformed record
-    /// list is unreadable rather than off.
+    /// configurations that name it differently or cannot be read. A malformed
+    /// record list is unreadable rather than off.
     static func parse(assertionsData: Data, modesData: Data?) -> FocusStatus? {
         guard let root = try? JSONSerialization.jsonObject(with: assertionsData) as? [String: Any],
               let entries = root["data"] as? [[String: Any]] else {
@@ -64,31 +64,35 @@ enum FocusModeParser {
         guard isIdentified, identifiers.count == 1, let identifier = identifiers.first else {
             return FocusStatus(isActive: isActive, modeIdentifier: nil, modeName: nil)
         }
-        let names = modesData.map(parseModeNames)?[identifier] ?? []
+        let names = modesData.map { modeNames($0, for: identifier) } ?? []
         return FocusStatus(
             isActive: true,
             modeIdentifier: identifier,
-            modeName: names.count > 1 ? nil : names.first ?? fallbackName(for: identifier)
+            modeName: names.flatMap { $0.count > 1 ? nil : $0.first ?? fallbackName(for: identifier) }
         )
     }
 
-    /// Every distinct name each mode is given, so a conflict does not depend on order.
-    private static func parseModeNames(_ data: Data) -> [String: Set<String>] {
+    /// Every distinct name the mode is given, so a conflict does not depend on
+    /// order. Other modes are never inspected, so a malformed one cannot hide a
+    /// name. Returns nil when a malformed value could be hiding one.
+    private static func modeNames(_ data: Data, for identifier: String) -> Set<String>? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entries = root["data"] as? [[String: Any]] else {
-            return [:]
+            return nil
         }
-        var result: [String: Set<String>] = [:]
+        var names = Set<String>()
         for entry in entries {
-            guard let configs = entry["modeConfigurations"] as? [String: [String: Any]] else { continue }
-            for (identifier, config) in configs {
-                guard let mode = config["mode"] as? [String: Any],
-                      let name = mode["name"] as? String,
-                      !name.isEmpty else { continue }
-                result[identifier, default: []].insert(name)
-            }
+            guard let stored = entry["modeConfigurations"] else { continue }
+            guard let configs = stored as? [String: Any] else { return nil }
+            guard let config = configs[identifier] else { continue }
+            guard let fields = config as? [String: Any] else { return nil }
+            guard let mode = fields["mode"] else { continue }
+            guard let details = mode as? [String: Any] else { return nil }
+            guard let value = details["name"] else { continue }
+            guard let name = value as? String else { return nil }
+            if !name.isEmpty { names.insert(name) }
         }
-        return result
+        return names
     }
 
     private static func fallbackName(for identifier: String) -> String? {
