@@ -393,9 +393,11 @@ final class SceneTests: XCTestCase {
             read: { key in
                 let count = await MainActor.run { fixture.writes.count }
                 if key == .darkMode, count >= 2 { return nil }
-                return await fixture.effects.read(key)
+                return await fixture.effects.read(key, nil)
             },
-            write: fixture.effects.write,
+            write: { key, value, reload in
+                await fixture.effects.write(key, value, nil, reload)
+            },
             reloadFinder: fixture.effects.reloadFinder,
             power: fixture.effects.power
         )
@@ -559,11 +561,11 @@ final class SceneTests: XCTestCase {
             sessionEffects: SessionEffects(
                 read: { id in
                     guard let key = settings[id] else { return nil }
-                    return await shared.read(key)?.boolValue
+                    return await shared.read(key, nil)?.boolValue
                 },
                 write: { id, value in
                     guard let key = settings[id] else { return false }
-                    return await shared.write(key, .bool(value), true)
+                    return await shared.write(key, .bool(value), nil, true)
                 },
                 power: { PowerAssertion(types: []) }
             ),
@@ -673,6 +675,249 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(LiveSceneBridge.parseBoolPreference("YES", defaultValue: false), true)
         XCTAssertEqual(LiveSceneBridge.parseBoolPreference("0", defaultValue: true), false)
         XCTAssertNil(LiveSceneBridge.parseBoolPreference("maybe", defaultValue: false))
+    }
+
+    // MARK: - Per-device mute & availability
+
+    private final class SimulatedSceneAudio: @unchecked Sendable {
+        private let lock = NSLock()
+        private var currentUID: String?
+        private var states: [String: AudioMuteState]
+        private var partialDevices: Set<String> = []
+        private var recordedWrites: [(uid: String, muted: Bool)] = []
+
+        init(defaultUID: String?, states: [String: AudioMuteState]) {
+            self.currentUID = defaultUID
+            self.states = states
+        }
+
+        var access: SceneAudioAccess {
+            SceneAudioAccess(
+                currentDeviceUID: { self.withLock { self.currentUID } },
+                muteState: { uid in self.withLock { self.states[uid] ?? .unavailable } },
+                setMuted: { muted, uid in
+                    self.withLock {
+                        self.recordedWrites.append((uid, muted))
+                        guard let current = self.states[uid], current.supported else { return .notAttempted }
+                        if self.partialDevices.contains(uid) {
+                            self.states[uid] = .mixed
+                            return .partial
+                        }
+                        self.states[uid] = muted ? .allMuted : .allUnmuted
+                        return .complete
+                    }
+                }
+            )
+        }
+
+        var writes: [(uid: String, muted: Bool)] {
+            withLock { recordedWrites }
+        }
+
+        func state(for uid: String) -> AudioMuteState? {
+            withLock { states[uid] }
+        }
+
+        func setDefault(_ uid: String?) {
+            withLock { currentUID = uid }
+        }
+
+        func setState(_ state: AudioMuteState?, for uid: String) {
+            withLock {
+                if let state {
+                    states[uid] = state
+                } else {
+                    states.removeValue(forKey: uid)
+                }
+            }
+        }
+
+        func setPartial(_ uid: String, enabled: Bool) {
+            withLock {
+                if enabled { partialDevices.insert(uid) } else { partialDevices.remove(uid) }
+            }
+        }
+
+        func clearWrites() {
+            withLock { recordedWrites.removeAll() }
+        }
+
+        private func withLock<T>(_ body: () -> T) -> T {
+            lock.lock()
+            defer { lock.unlock() }
+            return body()
+        }
+    }
+
+    private func makeAudioSceneEffects(fixture: SceneFixture, audio: SimulatedSceneAudio) -> SceneEffects {
+        let base = fixture.effects
+        let access = audio.access
+        return SceneEffects(
+            isAvailable: base.isAvailable,
+            snapshot: { key in
+                if key == .mute {
+                    return await LiveSceneBridge.snapshot(.mute, audio: access)
+                }
+                return await base.snapshot(key)
+            },
+            read: { key, targetID in
+                if key == .mute {
+                    return await LiveSceneBridge.read(.mute, targetID: targetID, audio: access)
+                }
+                return await base.read(key, targetID)
+            },
+            write: { key, value, targetID, reload in
+                if key == .mute {
+                    return await LiveSceneBridge.write(.mute, value: value, targetID: targetID, reload: reload, audio: access)
+                }
+                return await base.write(key, value, targetID, reload)
+            },
+            reloadFinder: base.reloadFinder,
+            power: base.power
+        )
+    }
+
+    func testFocusSkipsMuteOnOutputWithoutMuteControl() async throws {
+        let fixture = SceneFixture()
+        let audio = SimulatedSceneAudio(defaultUID: "hdmi-display", states: ["hdmi-display": .unavailable])
+        let controller = SceneController(
+            effects: makeAudioSceneEffects(fixture: fixture, audio: audio),
+            defaults: try freshDefaults()
+        )
+        let focus = try XCTUnwrap(controller.scene(withID: "builtin.focus"))
+
+        await controller.activate(focus)
+        XCTAssertEqual(controller.active?.sceneID, "builtin.focus")
+        XCTAssertEqual(controller.active?.entries.map(\.key), [.darkMode, .airDrop])
+        XCTAssertEqual(fixture.values[.darkMode], .bool(true))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Off"))
+        XCTAssertTrue(audio.writes.isEmpty)
+        XCTAssertEqual(controller.feedback?.isError, false)
+
+        await controller.restoreActive()
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Contacts Only"))
+        XCTAssertTrue(audio.writes.isEmpty)
+    }
+
+    func testMuteRestoreTargetsSnapshottedDeviceAfterDefaultOutputChanges() async throws {
+        let fixture = SceneFixture()
+        let audio = SimulatedSceneAudio(
+            defaultUID: "speakers",
+            states: ["speakers": .allUnmuted, "headphones": .allUnmuted]
+        )
+        let controller = SceneController(
+            effects: makeAudioSceneEffects(fixture: fixture, audio: audio),
+            defaults: try freshDefaults()
+        )
+        let focus = try XCTUnwrap(controller.scene(withID: "builtin.focus"))
+
+        await controller.activate(focus)
+        XCTAssertEqual(audio.state(for: "speakers"), .allMuted)
+        XCTAssertEqual(audio.state(for: "headphones"), .allUnmuted)
+        XCTAssertEqual(controller.active?.entries.first { $0.key == .mute }?.targetID, "speakers")
+
+        audio.setDefault("headphones")
+        audio.clearWrites()
+
+        await controller.restoreActive()
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(audio.state(for: "speakers"), .allUnmuted)
+        XCTAssertEqual(audio.state(for: "headphones"), .allUnmuted)
+        XCTAssertEqual(audio.writes.map(\.uid), ["speakers"])
+
+        audio.setDefault("speakers")
+        audio.setState(.allMuted, for: "headphones")
+        audio.clearWrites()
+
+        await controller.activate(focus)
+        XCTAssertEqual(audio.state(for: "speakers"), .allMuted)
+        XCTAssertEqual(audio.state(for: "headphones"), .allMuted)
+
+        audio.setDefault("headphones")
+        audio.clearWrites()
+
+        await controller.restoreActive()
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(audio.state(for: "speakers"), .allUnmuted)
+        XCTAssertEqual(audio.state(for: "headphones"), .allMuted)
+        XCTAssertEqual(audio.writes.map(\.uid), ["speakers"])
+    }
+
+    func testMuteRestoreAcrossDisconnectAndCrashRecoveryNeverTouchesNewDefault() async throws {
+        let fixture = SceneFixture()
+        let defaults = try freshDefaults()
+        let audio = SimulatedSceneAudio(
+            defaultUID: "usb-headphones",
+            states: ["usb-headphones": .allUnmuted, "speakers": .allMuted]
+        )
+        let effects = makeAudioSceneEffects(fixture: fixture, audio: audio)
+        let controller = SceneController(effects: effects, defaults: defaults)
+        let focus = try XCTUnwrap(controller.scene(withID: "builtin.focus"))
+
+        await controller.activate(focus)
+        XCTAssertEqual(audio.state(for: "usb-headphones"), .allMuted)
+
+        audio.setState(nil, for: "usb-headphones")
+        audio.setDefault("speakers")
+        audio.clearWrites()
+
+        await controller.restoreActive()
+        XCTAssertEqual(controller.active?.needsRetry, true)
+        XCTAssertEqual(controller.feedback?.canRetry, true)
+        XCTAssertEqual(audio.state(for: "speakers"), .allMuted)
+        XCTAssertTrue(audio.writes.isEmpty)
+
+        audio.setState(.allMuted, for: "usb-headphones")
+        let relaunched = SceneController(effects: effects, defaults: defaults)
+        await relaunched.recoverScene()
+
+        XCTAssertNil(relaunched.active)
+        XCTAssertEqual(audio.state(for: "usb-headphones"), .allUnmuted)
+        XCTAssertEqual(audio.state(for: "speakers"), .allMuted)
+        XCTAssertEqual(audio.writes.map(\.uid), ["usb-headphones"])
+    }
+
+    func testPartialMuteWriteRollsBackAndLegacySessionWithoutDeviceUIDNeverMutatesDefault() async throws {
+        let fixture = SceneFixture()
+        let defaults = try freshDefaults()
+        let audio = SimulatedSceneAudio(
+            defaultUID: "speakers",
+            states: ["speakers": .allUnmuted]
+        )
+        audio.setPartial("speakers", enabled: true)
+        let effects = makeAudioSceneEffects(fixture: fixture, audio: audio)
+        let controller = SceneController(effects: effects, defaults: defaults)
+        let focus = try XCTUnwrap(controller.scene(withID: "builtin.focus"))
+
+        await controller.activate(focus)
+        XCTAssertEqual(controller.active?.needsRetry, true)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+        XCTAssertEqual(fixture.values[.airDrop], .string("Contacts Only"))
+
+        audio.setPartial("speakers", enabled: false)
+        audio.setState(.allMuted, for: "speakers")
+        audio.clearWrites()
+
+        let legacySession = ActiveSceneSession(
+            sceneID: "builtin.focus",
+            sceneName: "Focus",
+            symbol: "moon.stars.fill",
+            tint: .purple,
+            entries: [
+                SceneSnapshotEntry(key: .mute, original: .bool(false), applied: .bool(true), targetID: nil),
+            ],
+            holdKeepAwake: false,
+            end: nil
+        )
+        defaults.set(try JSONEncoder().encode(legacySession), forKey: ActiveSceneSession.storageKey)
+
+        let recovered = SceneController(effects: effects, defaults: defaults)
+        await recovered.recoverScene()
+        XCTAssertEqual(recovered.active?.needsRetry, true)
+        XCTAssertEqual(audio.state(for: "speakers"), .allMuted)
+        XCTAssertTrue(audio.writes.isEmpty)
     }
 
     func testSceneViewsRenderInLightAndDarkWithoutShadows() async throws {

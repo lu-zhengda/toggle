@@ -1,36 +1,127 @@
 import AppKit
-import CoreAudio
 import Foundation
 import IOKit.pwr_mgt
+
+enum SceneReadResult: Equatable, Sendable {
+    case value(SceneValue, targetID: String? = nil)
+    case unavailable
+    case failed
+}
+
+/// Injectable output-audio boundary for per-device scene mute snapshots and restores.
+struct SceneAudioAccess: Sendable {
+    enum DefaultSnapshot: Equatable, Sendable {
+        case device(uid: String, state: AudioMuteState)
+        case none
+        case unstable
+    }
+
+    var currentDeviceUID: @Sendable () -> String?
+    var muteState: @Sendable (String) -> AudioMuteState
+    var setMuted: @Sendable (Bool, String) -> MuteWrite
+
+    static let live = SceneAudioAccess(
+        currentDeviceUID: {
+            AudioOutput.deviceUID(AudioOutput.currentDeviceID())
+        },
+        muteState: { uid in
+            AudioOutput.outputMuteState(deviceUID: uid)
+        },
+        setMuted: { muted, uid in
+            AudioOutput.setOutputMuted(muted, deviceUID: uid)
+        }
+    )
+
+    /// Captures the default output device's stable UID and mute state together,
+    /// retrying if the default moves mid-read.
+    func snapshotDefault() -> DefaultSnapshot {
+        for _ in 0..<3 {
+            guard let uid = currentDeviceUID() else { return .none }
+            let state = muteState(uid)
+            if currentDeviceUID() == uid {
+                return .device(uid: uid, state: state)
+            }
+        }
+        return .unstable
+    }
+}
 
 /// Injectable system boundary for reading, writing, and verifying reversible scene settings.
 struct SceneEffects: Sendable {
     var isAvailable: @MainActor @Sendable (SceneSettingKey) -> Bool
-    var read: @Sendable (SceneSettingKey) async -> SceneValue?
-    var write: @Sendable (SceneSettingKey, SceneValue, Bool) async -> Bool
+    var snapshot: @Sendable (SceneSettingKey) async -> SceneReadResult
+    var read: @Sendable (SceneSettingKey, String?) async -> SceneValue?
+    var write: @Sendable (SceneSettingKey, SceneValue, String?, Bool) async -> Bool
     var reloadFinder: @Sendable () async -> Bool
     var power: @MainActor @Sendable (String) -> PowerAssertion? = { _ in
         PowerAssertion(types: KeepAwakeMode.both.assertionTypes)
     }
 
-    static let live = SceneEffects(
-        isAvailable: { key in
-            switch key {
-            case .nightShift: NightShift.isAvailable
-            case .trueTone: TrueTone.isAvailable
-            default: true
-            }
-        },
-        read: { key in
-            await LiveSceneBridge.read(key)
-        },
-        write: { key, value, reload in
-            await LiveSceneBridge.write(key, value: value, reload: reload)
-        },
-        reloadFinder: {
-            await LiveSceneBridge.reloadProcess(bundleID: "com.apple.finder", name: "Finder")
+    init(
+        isAvailable: @escaping @MainActor @Sendable (SceneSettingKey) -> Bool,
+        snapshot: @escaping @Sendable (SceneSettingKey) async -> SceneReadResult,
+        read: @escaping @Sendable (SceneSettingKey, String?) async -> SceneValue?,
+        write: @escaping @Sendable (SceneSettingKey, SceneValue, String?, Bool) async -> Bool,
+        reloadFinder: @escaping @Sendable () async -> Bool,
+        power: @escaping @MainActor @Sendable (String) -> PowerAssertion? = { _ in
+            PowerAssertion(types: KeepAwakeMode.both.assertionTypes)
         }
-    )
+    ) {
+        self.isAvailable = isAvailable
+        self.snapshot = snapshot
+        self.read = read
+        self.write = write
+        self.reloadFinder = reloadFinder
+        self.power = power
+    }
+
+    init(
+        isAvailable: @escaping @MainActor @Sendable (SceneSettingKey) -> Bool,
+        read: @escaping @Sendable (SceneSettingKey) async -> SceneValue?,
+        write: @escaping @Sendable (SceneSettingKey, SceneValue, Bool) async -> Bool,
+        reloadFinder: @escaping @Sendable () async -> Bool,
+        power: @escaping @MainActor @Sendable (String) -> PowerAssertion? = { _ in
+            PowerAssertion(types: KeepAwakeMode.both.assertionTypes)
+        }
+    ) {
+        self.isAvailable = isAvailable
+        self.snapshot = { key in
+            if let value = await read(key) {
+                return .value(value, targetID: nil)
+            }
+            return .failed
+        }
+        self.read = { key, _ in await read(key) }
+        self.write = { key, value, _, reload in await write(key, value, reload) }
+        self.reloadFinder = reloadFinder
+        self.power = power
+    }
+
+    static let live = makeLive()
+
+    static func makeLive(audio: SceneAudioAccess = .live) -> SceneEffects {
+        SceneEffects(
+            isAvailable: { key in
+                switch key {
+                case .nightShift: NightShift.isAvailable
+                case .trueTone: TrueTone.isAvailable
+                default: true
+                }
+            },
+            snapshot: { key in
+                await LiveSceneBridge.snapshot(key, audio: audio)
+            },
+            read: { key, targetID in
+                await LiveSceneBridge.read(key, targetID: targetID, audio: audio)
+            },
+            write: { key, value, targetID, reload in
+                await LiveSceneBridge.write(key, value: value, targetID: targetID, reload: reload, audio: audio)
+            },
+            reloadFinder: {
+                await LiveSceneBridge.reloadProcess(bundleID: "com.apple.finder", name: "Finder")
+            }
+        )
+    }
 }
 
 enum LiveSceneBridge {
@@ -44,17 +135,35 @@ enum LiveSceneBridge {
         }
     }
 
-    static func read(_ key: SceneSettingKey) async -> SceneValue? {
+    static func snapshot(_ key: SceneSettingKey, audio: SceneAudioAccess = .live) async -> SceneReadResult {
+        if key == .mute {
+            return await offMain {
+                switch audio.snapshotDefault() {
+                case .none:
+                    return .unavailable
+                case .unstable:
+                    return .failed
+                case .device(_, .unavailable), .device(_, .mixed):
+                    return .unavailable
+                case .device(let uid, .allMuted):
+                    return .value(.bool(true), targetID: uid)
+                case .device(let uid, .allUnmuted):
+                    return .value(.bool(false), targetID: uid)
+                }
+            }
+        }
+        guard let value = await read(key, targetID: nil, audio: audio) else { return .failed }
+        return .value(value, targetID: nil)
+    }
+
+    static func read(
+        _ key: SceneSettingKey,
+        targetID: String? = nil,
+        audio: SceneAudioAccess = .live
+    ) async -> SceneValue? {
         switch key {
         case .darkMode:
-            return await offMain {
-                CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
-                let raw = CFPreferencesCopyAppValue(
-                    "AppleInterfaceStyle" as CFString,
-                    kCFPreferencesAnyApplication
-                ) as? String
-                return .bool(raw?.lowercased() == "dark")
-            }
+            return await offMain { .bool(Appearance.isDark()) }
         case .hideDesktopIcons:
             return await offMain {
                 guard let createDesktop = readBoolPreference(
@@ -107,18 +216,14 @@ enum LiveSceneBridge {
             guard TrueTone.isAvailable else { return nil }
             return await offMain { .bool(TrueTone.isEnabled()) }
         case .mute:
-            if let coreAudio = await offMain({ readCoreAudioMute() }) {
-                return .bool(coreAudio)
+            guard let uid = targetID, !uid.isEmpty else { return nil }
+            return await offMain {
+                switch audio.muteState(uid) {
+                case .allMuted: .bool(true)
+                case .allUnmuted: .bool(false)
+                case .unavailable, .mixed: nil
+                }
             }
-            let result = await Shell.execute(
-                "/usr/bin/osascript",
-                ["-e", "output muted of (get volume settings)"],
-                timeout: 10
-            )
-            guard result.success else { return nil }
-            let raw = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard raw == "true" || raw == "false" else { return nil }
-            return .bool(raw == "true")
         case .airDrop:
             return await offMain {
                 CFPreferencesAppSynchronize("com.apple.sharingd" as CFString)
@@ -134,9 +239,18 @@ enum LiveSceneBridge {
         }
     }
 
-    static func write(_ key: SceneSettingKey, value: SceneValue, reload: Bool) async -> Bool {
+    static func write(
+        _ key: SceneSettingKey,
+        value: SceneValue,
+        targetID: String? = nil,
+        reload: Bool,
+        audio: SceneAudioAccess = .live
+    ) async -> Bool {
         switch (key, value) {
         case (.darkMode, .bool(let dark)):
+            if Appearance.hasNativeWrite, await offMain({ Appearance.setDark(dark) }) {
+                return true
+            }
             let script = "tell application \"System Events\" to tell appearance preferences to set dark mode to \(dark)"
             return await Shell.execute("/usr/bin/osascript", ["-e", script], timeout: 15).success
         case (.hideDesktopIcons, .bool(let hide)):
@@ -187,14 +301,10 @@ enum LiveSceneBridge {
             guard TrueTone.isAvailable else { return false }
             return await offMain { TrueTone.setEnabled(enabled) }
         case (.mute, .bool(let muted)):
-            if await offMain({ writeCoreAudioMute(muted) }) {
-                return true
+            guard let uid = targetID, !uid.isEmpty else { return false }
+            return await offMain {
+                audio.setMuted(muted, uid) == .complete
             }
-            return await Shell.execute(
-                "/usr/bin/osascript",
-                ["-e", "set volume output muted \(muted)"],
-                timeout: 10
-            ).success
         case (.airDrop, .string(let mode)):
             guard SystemController.airDropModes.contains(mode) else { return false }
             let wrote = await Shell.execute(
@@ -203,7 +313,7 @@ enum LiveSceneBridge {
                 timeout: 5
             ).success
             guard wrote else { return false }
-            return reload ? await reloadDaemon(path: "/usr/libexec/sharingd", name: "sharingd") : true
+            return reload ? await SystemPreferences.reloadSharingDaemon() : true
         default:
             return false
         }
@@ -214,12 +324,6 @@ enum LiveSceneBridge {
             !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
         }
         guard running else { return true }
-        return await Shell.execute("/usr/bin/killall", [name], timeout: 5).success
-    }
-
-    static func reloadDaemon(path: String, name: String) async -> Bool {
-        let result = await Shell.execute("/usr/bin/pkill", ["-f", path], timeout: 5)
-        if result.success || result.terminationStatus == 1 { return true }
         return await Shell.execute("/usr/bin/killall", [name], timeout: 5).success
     }
 
@@ -240,38 +344,5 @@ enum LiveSceneBridge {
         CFPreferencesAppSynchronize(appID)
         let raw = CFPreferencesCopyAppValue(key as CFString, appID)
         return parseBoolPreference(raw, defaultValue: defaultValue)
-    }
-
-    private static func readCoreAudioMute() -> Bool? {
-        let device = AudioOutput.currentDeviceID()
-        guard device != 0 else { return nil }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectHasProperty(device, &address) else { return nil }
-        var muted: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        let status = AudioObjectGetPropertyData(device, &address, 0, nil, &size, &muted)
-        guard status == noErr else { return nil }
-        return muted != 0
-    }
-
-    private static func writeCoreAudioMute(_ muted: Bool) -> Bool {
-        let device = AudioOutput.currentDeviceID()
-        guard device != 0 else { return false }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectHasProperty(device, &address) else { return false }
-        var settable: DarwinBoolean = false
-        guard AudioObjectIsPropertySettable(device, &address, &settable) == noErr,
-              settable.boolValue else { return false }
-        var raw: UInt32 = muted ? 1 : 0
-        let size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectSetPropertyData(device, &address, 0, nil, size, &raw) == noErr
     }
 }

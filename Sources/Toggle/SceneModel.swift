@@ -273,9 +273,24 @@ struct SceneSnapshotEntry: Codable, Equatable, Sendable {
     let key: SceneSettingKey
     let original: SceneValue
     var applied: SceneValue
+    var targetID: String?
     var needsRetry = false
 
     var shouldRestore: Bool { original != applied }
+
+    init(
+        key: SceneSettingKey,
+        original: SceneValue,
+        applied: SceneValue,
+        targetID: String? = nil,
+        needsRetry: Bool = false
+    ) {
+        self.key = key
+        self.original = original
+        self.applied = applied
+        self.targetID = targetID
+        self.needsRetry = needsRetry
+    }
 }
 
 struct ActiveSceneSession: Codable, Equatable, Sendable {

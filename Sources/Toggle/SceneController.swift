@@ -127,11 +127,25 @@ final class SceneController: ObservableObject {
         let availableRules = scene.systemRules.filter { effects.isAvailable($0.key) }
         var entries: [SceneSnapshotEntry] = []
         for rule in availableRules {
-            guard let original = await effects.read(rule.key), !ending else {
+            switch await effects.snapshot(rule.key) {
+            case .value(let original, let targetID):
+                guard !ending else { return }
+                entries.append(
+                    SceneSnapshotEntry(
+                        key: rule.key,
+                        original: original,
+                        applied: rule.target,
+                        targetID: targetID
+                    )
+                )
+            case .unavailable:
+                guard !ending else { return }
+                continue
+            case .failed:
+                guard !ending else { return }
                 showFeedback("Couldn’t read \(rule.key.title).", symbol: "exclamationmark.triangle.fill", isError: true)
                 return
             }
-            entries.append(SceneSnapshotEntry(key: rule.key, original: original, applied: rule.target))
         }
 
         if scene.holdsKeepAwake {
@@ -157,12 +171,12 @@ final class SceneController: ObservableObject {
         saveActiveSession()
 
         let changed = entries.filter(\.shouldRestore)
-        let writeOutcome = await applyChanges(changed.map { ($0.key, $0.applied) })
+        let writeOutcome = await applyChanges(changed.map { ($0.key, $0.applied, $0.targetID) })
 
         var allVerified = writeOutcome.allSucceeded
         var observedValues: [SceneSettingKey: SceneValue] = [:]
         for entry in changed {
-            let observed = await effects.read(entry.key)
+            let observed = await effects.read(entry.key, entry.targetID)
             if let observed { observedValues[entry.key] = observed }
             if observed != entry.applied {
                 allVerified = false
@@ -177,11 +191,11 @@ final class SceneController: ObservableObject {
         }
 
         powerAssertion = nil
-        var rollbackPairs: [(SceneSettingKey, SceneValue)] = []
+        var rollbackPairs: [(SceneSettingKey, SceneValue, String?)] = []
         for entry in changed {
             let observed = observedValues[entry.key]
             if observed == nil || observed != entry.original {
-                rollbackPairs.append((entry.key, entry.original))
+                rollbackPairs.append((entry.key, entry.original, entry.targetID))
             }
         }
         _ = await applyChanges(rollbackPairs)
@@ -189,7 +203,7 @@ final class SceneController: ObservableObject {
         var remaining = entries
         var unrecovered = false
         for index in remaining.indices where remaining[index].shouldRestore {
-            let actual = await effects.read(remaining[index].key)
+            let actual = await effects.read(remaining[index].key, remaining[index].targetID)
             if actual == remaining[index].original {
                 remaining[index].applied = remaining[index].original
                 remaining[index].needsRetry = false
@@ -353,7 +367,7 @@ final class SceneController: ObservableObject {
         powerAssertion = nil
         session.holdKeepAwake = false
 
-        var toWrite: [(Int, SceneSettingKey, SceneValue)] = []
+        var toWrite: [(Int, SceneSettingKey, SceneValue, String?)] = []
         var anyFailed = false
 
         for index in session.entries.indices {
@@ -362,13 +376,13 @@ final class SceneController: ObservableObject {
                 session.entries[index].needsRetry = false
                 continue
             }
-            guard let current = await effects.read(entry.key) else {
+            guard let current = await effects.read(entry.key, entry.targetID) else {
                 session.entries[index].needsRetry = true
                 anyFailed = true
                 continue
             }
             if current == entry.applied {
-                toWrite.append((index, entry.key, entry.original))
+                toWrite.append((index, entry.key, entry.original, entry.targetID))
             } else {
                 session.entries[index].applied = entry.original
                 session.entries[index].needsRetry = false
@@ -376,9 +390,9 @@ final class SceneController: ObservableObject {
         }
 
         if !toWrite.isEmpty {
-            _ = await applyChanges(toWrite.map { ($0.1, $0.2) })
-            for (index, key, original) in toWrite {
-                let actual = await effects.read(key)
+            _ = await applyChanges(toWrite.map { ($0.1, $0.2, $0.3) })
+            for (index, key, original, targetID) in toWrite {
+                let actual = await effects.read(key, targetID)
                 if actual == original {
                     session.entries[index].applied = original
                     session.entries[index].needsRetry = false
@@ -413,21 +427,21 @@ final class SceneController: ObservableObject {
         var allSucceeded: Bool
     }
 
-    private func applyChanges(_ changes: [(SceneSettingKey, SceneValue)]) async -> WriteBatchOutcome {
+    private func applyChanges(_ changes: [(SceneSettingKey, SceneValue, String?)]) async -> WriteBatchOutcome {
         guard !changes.isEmpty else { return WriteBatchOutcome(allSucceeded: true) }
         var allSucceeded = true
         var wroteFinder = false
 
-        for (key, value) in changes {
+        for (key, value, targetID) in changes {
             if key.isFinderPreference {
-                let wrote = await effects.write(key, value, false)
+                let wrote = await effects.write(key, value, targetID, false)
                 if wrote {
                     wroteFinder = true
                 } else {
                     allSucceeded = false
                 }
             } else {
-                let wrote = await effects.write(key, value, true)
+                let wrote = await effects.write(key, value, targetID, true)
                 if !wrote { allSucceeded = false }
             }
         }
