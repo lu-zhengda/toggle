@@ -95,6 +95,7 @@ extension ToggleID {
     var activeTint: Color {
         switch self {
         case .nightShift, .trueTone: .orange
+        case .micMute: .red
         case .keepAwake: .brown
         case .lowPowerMode: .yellow
         case .doNotDisturb, .presentation: .indigo
@@ -112,6 +113,7 @@ extension ToggleID {
         case .nightShift: .system("sun.max.fill")
         case .trueTone: .system("sun.haze.fill")
         case .mute: .system(isOn ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        case .micMute: .system(isOn ? "mic.slash.fill" : "mic.fill")
         case .keepAwake: .system("cup.and.saucer.fill")
         case .lowPowerMode: .system("leaf.fill")
         case .doNotDisturb: .system("bell.slash.fill")

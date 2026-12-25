@@ -15,6 +15,10 @@ struct CommandResult: Sendable {
     var success: Bool {
         launchError == nil && !timedOut && terminationStatus == 0
     }
+
+    var isAutomationDenied: Bool {
+        !success && (stderr.contains("-1743") || stderr.localizedCaseInsensitiveContains("not authorized to send apple events"))
+    }
 }
 
 /// Lightweight helpers for shelling out and running AppleScript.

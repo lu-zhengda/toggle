@@ -223,7 +223,7 @@ final class ToggleLinkTests: XCTestCase {
     @MainActor
     func testEveryControlWithSystemStateHasAProbeALinkCanRead() {
         let keys = Set(SystemController.liveProbes(preferredAirPodsID: nil).map(\.key))
-        let inProcess: Set<ToggleID> = [.keepAwake, .presentation, .doNotDisturb]
+        let inProcess: Set<ToggleID> = [.keepAwake, .presentation]
         for id in ToggleID.allCases where !id.isMomentary && !inProcess.contains(id) {
             XCTAssertTrue(keys.contains(id.actionKey), "\(id.rawValue) has no probe keyed \(id.actionKey)")
         }
@@ -450,7 +450,7 @@ final class LinkRunnerTests: XCTestCase {
 
     func testFreshReadNeedsBothAudioProbesBeforePublishing() async throws {
         let rig = try makeRig()
-        let mute = RefreshProbe(key: "mute") { .muted(true) }
+        let mute = RefreshProbe(key: "mute") { .mute(.allMuted) }
         let failed = await rig.controller.fresh(.mute, probes: [mute, RefreshProbe(key: "audio") { .unreadable }])
         XCTAssertEqual(failed, .unreadable)
         XCTAssertFalse(rig.controller.muted)
@@ -461,6 +461,130 @@ final class LinkRunnerTests: XCTestCase {
         XCTAssertEqual(current, .current)
         XCTAssertTrue(rig.controller.muted)
         XCTAssertEqual(rig.controller.audioOutputID, 42)
+        XCTAssertEqual(ToggleActions.isOn(.mute, controller: rig.controller), true)
+
+        let unsupported = await rig.controller.fresh(.mute, probes: [
+            RefreshProbe(key: "mute") { .mute(.unavailable) },
+            RefreshProbe(key: "audio") { .audio(devices: [], current: 43) },
+        ])
+        XCTAssertEqual(unsupported, .current)
+        XCTAssertEqual(rig.controller.audioOutputID, 43)
+        XCTAssertNil(ToggleActions.isOn(.mute, controller: rig.controller))
+    }
+
+    func testOlderRefreshCannotReplaceTheValueALinkRead() async throws {
+        let rig = try makeRig()
+        for full in [true, false] {
+            let hold = ProbeHold()
+            defer { hold.release() }
+            let started = expectation(description: "Older read started")
+            let stale = [RefreshProbe(key: "darkMode") {
+                started.fulfill()
+                hold.wait()
+                return .darkMode(false)
+            }]
+            if full { rig.controller.refresh(probes: stale) } else { rig.controller.refreshTargeted(stale) }
+            await fulfillment(of: [started], timeout: 2)
+            let outcome = await rig.controller.fresh(
+                .darkMode, probes: [RefreshProbe(key: "darkMode") { .darkMode(true) }]
+            )
+            XCTAssertEqual(outcome, .current)
+            hold.release()
+            try await Task.sleep(nanoseconds: 80_000_000)
+            XCTAssertTrue(rig.controller.darkMode, full ? "full refresh" : "targeted refresh")
+            rig.controller.darkMode = false
+        }
+    }
+
+    func testRefreshDuringALinkReadMakesTheLinkReadAgain() async throws {
+        let rig = try makeRig()
+        let hold = ProbeHold()
+        defer { hold.release() }
+        let started = expectation(description: "Link read started")
+        let system = rig.system
+        let probe = RefreshProbe(key: "darkMode") {
+            let value = system[.darkMode]
+            if !value {
+                started.fulfill()
+                hold.wait()
+            }
+            return .darkMode(value)
+        }
+        let runner = LinkRunner(controller: rig.controller, defaults: rig.defaults, probes: [probe])
+        let task = try XCTUnwrap(runner.open(try XCTUnwrap(URL(string: "toggle://dark-mode/off"))))
+        await fulfillment(of: [started], timeout: 2)
+        system[.darkMode] = true
+        rig.controller.refreshTargeted([RefreshProbe(key: "darkMode") { .darkMode(true) }])
+        hold.release()
+        await task.value
+        XCTAssertEqual(system.writes, ["darkMode=false"])
+        XCTAssertTrue(rig.controller.failures.isEmpty)
+    }
+
+    /// The simulated input cannot be muted, so a press reaches the controller
+    /// and stops there. No real microphone is read or written.
+    func testMuteMicLinkReadsInputAndRunsWithoutConfirmationLikeMute() async throws {
+        XCTAssertEqual(ToggleID.micMute.slug, "mute-mic")
+        XCTAssertEqual(
+            LinkChoice.choices(for: .micMute).map(\.link.url),
+            ["toggle://mute-mic", "toggle://mute-mic/on", "toggle://mute-mic/off"]
+        )
+        XCTAssertNil(ToggleLink(id: .micMute, target: .set(true), minutes: 5))
+
+        let rig = try makeRig()
+        var prompts: [LinkConfirmation] = []
+        func runner(_ probes: [RefreshProbe]) -> LinkRunner {
+            LinkRunner(controller: rig.controller, defaults: rig.defaults, probes: probes, confirm: { confirmation in
+                prompts.append(confirmation)
+                return false
+            })
+        }
+        let mic = AudioDevice(id: .max - 1, name: "Desk Mic")
+        rig.controller.inputAudio = AudioAccess(
+            devices: { [mic] },
+            current: { mic.id },
+            select: { _ in false },
+            muteState: { _ in .unavailable },
+            setMuted: { _, _ in
+                XCTFail("An input without mute was written")
+                return .notAttempted
+            }
+        )
+        let probes = [
+            RefreshProbe(key: "audioInput") { .audioInput(devices: [mic], current: mic.id) },
+            RefreshProbe(key: "micMute") { .micMute(.allMuted) },
+        ]
+        let link = try XCTUnwrap(URL(string: "toggle://mute-mic/on"))
+        await runner(probes).run(link)
+        XCTAssertTrue(rig.controller.micMuted)
+        XCTAssertTrue(rig.controller.micMuteAvailable)
+        XCTAssertEqual(rig.controller.audioInputID, mic.id)
+        XCTAssertNil(rig.controller.feedback)
+
+        await runner(probes).run(try XCTUnwrap(URL(string: "toggle://mute-mic/off")))
+        XCTAssertTrue(rig.controller.busyActions.isEmpty)
+        XCTAssertEqual(rig.controller.failures.map(\.message), ["Input doesn’t support mute."])
+        XCTAssertEqual(rig.controller.failures.map(\.control), [.micMute])
+
+        await runner([
+            RefreshProbe(key: "audioInput") { .audioInput(devices: [], current: 0) },
+            RefreshProbe(key: "micMute") { .micMute(.unavailable) },
+        ]).run(link)
+        XCTAssertEqual(rig.controller.failures.map(\.message), ["Mute Mic unavailable."])
+        XCTAssertEqual(prompts, [])
+    }
+
+    func testDoNotDisturbLinkReadsTheLiveFocusFirst() async throws {
+        let rig = try makeRig()
+        let work = FocusStatus(isActive: true, modeIdentifier: "com.apple.focus.work", modeName: "Work")
+        let active = await rig.controller.fresh(
+            .doNotDisturb, probes: [RefreshProbe(key: "doNotDisturb") { .focus(work) }]
+        )
+        XCTAssertEqual(active, .current)
+        XCTAssertEqual(rig.controller.doNotDisturbActive, true)
+        XCTAssertEqual(rig.controller.activeFocusName, "Work")
+        let missing = await rig.controller.fresh(.doNotDisturb, probes: [])
+        XCTAssertEqual(missing, .unreadable)
     }
 
     func testFailedRestoreBlocksTimedLinksAndExplainsWhy() async throws {
@@ -576,7 +700,10 @@ final class LinkRunnerTests: XCTestCase {
         XCTAssertEqual(SystemController.makeEmptyTrashAlert(fromLink: false).messageText, "Empty the Trash?")
 
         let wifiConfirmation = try XCTUnwrap(LinkStep.press.confirmation(for: .wifi, isOn: true))
-        for alert in [LinkRunner.makeAlert(for: wifiConfirmation), emptyBluetooth, linkTrash] {
+        for alert in [
+            LinkRunner.makeAlert(for: wifiConfirmation), emptyBluetooth, linkTrash,
+            panelBluetooth, SystemController.makeEmptyTrashAlert(fromLink: false),
+        ] {
             try assertEscapeAndCommandPeriodCancel(alert)
         }
     }
@@ -592,35 +719,39 @@ final class LinkRunnerTests: XCTestCase {
         cancel.target = spy
         cancel.action = #selector(Spy.clicked(_:))
 
-        let escape = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: alert.window.windowNumber,
-            context: nil,
-            characters: "\u{1b}",
-            charactersIgnoringModifiers: "\u{1b}",
-            isARepeat: false,
-            keyCode: 53
-        ))
-        XCTAssertTrue(alert.window.performKeyEquivalent(with: escape))
-        XCTAssertEqual(spy.clicks, 1)
+        for (index, modifiers) in [NSEvent.ModifierFlags(), .capsLock].enumerated() {
+            let escape = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: alert.window.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            XCTAssertTrue(alert.window.performKeyEquivalent(with: escape), alert.messageText)
+            XCTAssertEqual(spy.clicks, index + 1, alert.messageText)
+        }
 
-        let commandPeriod = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: .command,
-            timestamp: 0,
-            windowNumber: alert.window.windowNumber,
-            context: nil,
-            characters: ".",
-            charactersIgnoringModifiers: ".",
-            isARepeat: false,
-            keyCode: 47
-        ))
-        XCTAssertTrue(alert.window.performKeyEquivalent(with: commandPeriod))
-        XCTAssertEqual(spy.clicks, 2)
+        for (index, modifiers) in [NSEvent.ModifierFlags.command, [.command, .capsLock]].enumerated() {
+            let commandPeriod = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: alert.window.windowNumber,
+                context: nil,
+                characters: ".",
+                charactersIgnoringModifiers: ".",
+                isARepeat: false,
+                keyCode: 47
+            ))
+            XCTAssertTrue(alert.window.performKeyEquivalent(with: commandPeriod), alert.messageText)
+            XCTAssertEqual(spy.clicks, index + 3, alert.messageText)
+        }
     }
 
     func testCancelDrainsQueueBlocksStreamAndResumesAfterPauseForGeneralPrompt() async throws {

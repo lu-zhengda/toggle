@@ -112,6 +112,8 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
   - `LowPowerMode.swift` — retained, invariant administrator AppleScript bridge.
   - `WiFi.swift` — CoreWLAN-backed Wi-Fi power control (no interface guessing).
   - `SystemParsing.swift` — pure version/defaults/power parsers.
+  - `AudioOutput.swift`, `AudioMonitor.swift` — device and per-channel mute reads and
+    writes, and the listeners that keep them current.
   - `NightShift.swift`, `TrueTone.swift`, `Bluetooth.swift` — bridges to system APIs.
   - `EnergyModel.swift`, `EnergyAttribution.swift` — pure power parsing, units, and
     per-app and per-agent attribution.
@@ -160,6 +162,14 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
 - **Do Not Disturb** has no public API; it's best-effort Control Center UI scripting
   and needs Accessibility permission. It's the most fragile toggle and may need
   per-macOS-version tweaks.
+- **Mute has four states, not two.** Some channels can be muted and others live, and
+  a read can fail. Use `AudioMuteState` when deciding, never `!micMuted`: a link
+  carries its target, and an unreadable state means do nothing. Show the menu bar
+  indicator only while every channel has a listener (`micMuteIndicated`).
+- **The default device can change between two channel writes.** `writeMute` checks it
+  before every channel. Once a channel has been tried, report the change and never
+  repeat it on the new device, or one unmute link opens two microphones. Tests use a
+  simulated `AudioAccess` and must never write to real audio hardware.
 - **Bluetooth off** can disconnect the user's keyboard/mouse. `toggleBluetooth()`
   shows a confirmation listing connected devices (with a "don't warn again" pref).
   Keep that guard.

@@ -115,6 +115,8 @@ enum LinkStep: Equatable, Sendable {
     case keepAwake(minutes: Int)
     case session(TemporarySetting, minutes: Int)
     case airDrop(String)
+    /// Carries the requested state, so a stale or partial read cannot reverse it.
+    case mute(Bool)
 
     /// Bluetooth off and Empty Trash use their own controller alerts.
     func confirmation(for id: ToggleID, isOn: Bool?) -> LinkConfirmation? {
@@ -162,13 +164,23 @@ enum LinkStep: Equatable, Sendable {
 
     /// `on` and `off` name a result. A link that already holds does nothing,
     /// so the same link can run again without flipping the setting back.
-    static func plan(_ link: ToggleLink, isOn: Bool?, airDropMode: String, timed: Bool) -> LinkStep {
+    /// Mute is skipped only when every channel already matches.
+    static func plan(
+        _ link: ToggleLink,
+        isOn: Bool?,
+        muteState: AudioMuteState? = nil,
+        airDropMode: String,
+        timed: Bool
+    ) -> LinkStep {
         switch link.target {
         case .press:
             return .press
         case .airDrop(let mode):
             return mode == airDropMode ? .none : .airDrop(mode)
         case .set(let on):
+            if link.id == .mute || link.id == .micMute {
+                return muteState?.confirms(on) == true ? .none : .mute(on)
+            }
             if link.id == .presentation {
                 if let minutes = link.minutes { return .session(.presentation, minutes: minutes) }
                 return timed ? .press : .none

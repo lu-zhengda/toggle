@@ -297,6 +297,101 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertTrue(row.allSatisfy { abs($0.minY - row[0].minY) < 1 })
     }
 
+    func testMicMuteAndActiveFocusRenderGlyphsAndLabelsInBothLayouts() throws {
+        var power = PowerReading()
+        power.watts = 38
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let controller = SystemController(energy: EnergyMonitor(
+                showing: EnergyReport(power: power, systemWatts: 38), defaults: try freshDefaults()
+            ))
+            controller.keepAwake = true
+            controller.keepAwakeUntil = controller.keepAwakeClock.addingTimeInterval(45 * 60)
+            controller.airDropMode = "Contacts Only"
+            controller.audioDevices = [AudioDevice(id: 1, name: "Studio Speakers")]
+            controller.audioOutputID = 1
+            controller.refreshTargeted([
+                RefreshProbe(key: "wifi") { .wifi(isOn: true, available: true, networkName: "Home Wi-Fi") },
+                RefreshProbe(key: "bluetooth") { .bluetooth(true) },
+                RefreshProbe(key: "trueTone") { .trueTone(enabled: true, available: true) },
+                RefreshProbe(key: "audioInput") {
+                    .audioInput(
+                        devices: [AudioDevice(id: 42, name: "Desk Mic")],
+                        current: 42
+                    )
+                },
+                RefreshProbe(key: "micMute") { .micMute(.allMuted) },
+                RefreshProbe(key: "doNotDisturb") {
+                    .focus(FocusStatus(isActive: true, modeIdentifier: "com.apple.sleep.sleep-mode", modeName: "Sleep"))
+                },
+            ])
+            let deadline = Date().addingTimeInterval(2)
+            while (!controller.micMuteAvailable || !controller.micMuted || controller.doNotDisturbActive != true)
+                && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertTrue(controller.micMuteAvailable)
+            XCTAssertTrue(controller.micMuted)
+            XCTAssertEqual(controller.doNotDisturbActive, true)
+
+            for mode in [PanelViewMode.grid, .list] {
+                let panel = TogglePanelModel(defaults: try freshDefaults())
+                panel.viewMode = mode
+                let store = PanelFrameStore()
+                let view = ContentView(
+                    controller: controller, panel: panel, isInteractive: false, maxScrollHeight: 620, frameStore: store
+                )
+                .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.95))
+                .environment(\.colorScheme, scheme)
+                .transaction { $0.disablesAnimations = true }
+                let host = NSHostingView(rootView: view)
+                let window = try mount(host, size: NSSize(width: ContentView.width, height: 720), scheme: scheme)
+                window.backgroundColor = scheme == .dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.95, alpha: 1)
+                defer { window.orderOut(nil); window.contentView = nil }
+                let shot = try fittedSnapshot(
+                    SurfaceSession(panel: panel, store: store, window: window, host: host),
+                    prepareSurface: false
+                )
+                if let dir = ProcessInfo.processInfo.environment["TOGGLE_SHOTS"] {
+                    let data = try XCTUnwrap(shot.rep.representation(using: .png, properties: [:]))
+                    try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("panel-\(mode.rawValue)-\(scheme).png"))
+                }
+                for button in [PanelViewMode.grid, .list] {
+                    let frame = try XCTUnwrap(shot.frames[PanelFrameID.mode(button)])
+                    XCTAssertGreaterThan(inkPixels(in: frame, shot: shot, light: scheme == .dark), 4)
+                }
+                for id in [ToggleID.micMute, .doNotDisturb] {
+                    let context = "\(mode) \(scheme) \(id)"
+                    let plate = try XCTUnwrap(shot.frames[PanelFrameID.plate(id)], context)
+                    let label = try XCTUnwrap(shot.frames[PanelFrameID.label(id)], context)
+                    let sample = try XCTUnwrap(shot.color(at: CGPoint(x: plate.midX, y: plate.minY + 4)))
+                    let tint = try XCTUnwrap(components(sample))
+                    XCTAssertGreaterThan(tint[id == .micMute ? 0 : 2] - tint[1], 0.15, context)
+                    let center = plate.insetBy(dx: plate.width * 0.27, dy: plate.height * 0.27)
+                    XCTAssertGreaterThan(inkPixels(in: center, shot: shot, light: true), 6, "Glyph " + context)
+                    let bgSample = shot.color(at: CGPoint(x: label.minX + 1, y: label.minY + 1)).flatMap(components)
+                    let bgInfo = bgSample.map { $0.map { String(format: "%.2f", $0) }.joined(separator: ",") } ?? "nil"
+                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .dark), 12, "Label " + context + " bg=" + bgInfo)
+                    XCTAssertGreaterThan(inkPixels(in: label, shot: shot, light: scheme == .light), 12, "Background " + context + " bg=" + bgInfo)
+                }
+            }
+        }
+    }
+
+    private func inkPixels(in rect: CGRect, shot: PanelSnapshot, light: Bool) -> Int {
+        var count = 0
+        for y in Int(rect.minY)..<Int(rect.maxY) {
+            for x in Int(rect.minX)..<Int(rect.maxX) {
+                guard let color = shot.color(at: CGPoint(x: x, y: y)),
+                      let rgb = components(color),
+                      rgb[3] > 0.5 else { continue }
+                if light ? rgb.prefix(3).allSatisfy({ $0 > 0.75 }) : rgb.prefix(3).allSatisfy({ $0 < 0.25 }) {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
     func testHoverPlateIsAFaintFlatFill() throws {
         XCTAssertGreaterThanOrEqual(HoverPlateMetrics.opacity, 0.06)
         XCTAssertLessThanOrEqual(HoverPlateMetrics.opacity, 0.10)
@@ -451,10 +546,10 @@ final class PanelChromeTests: XCTestCase {
         return SurfaceSession(panel: panel, store: store, window: window, host: host)
     }
 
-    private func mount(_ host: NSView, size: NSSize) throws -> NSWindow {
+    private func mount(_ host: NSView, size: NSSize, scheme: ColorScheme = .dark) throws -> NSWindow {
         _ = NSApplication.shared
         let window = borderlessPanel()
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         host.appearance = window.appearance
         window.setContentSize(size)
         host.frame = NSRect(origin: .zero, size: size)
@@ -463,7 +558,11 @@ final class PanelChromeTests: XCTestCase {
         return window
     }
 
-    private func fittedSnapshot(_ session: SurfaceSession, fit: Bool = true) throws -> PanelSnapshot {
+    private func fittedSnapshot(
+        _ session: SurfaceSession,
+        fit: Bool = true,
+        prepareSurface: Bool = true
+    ) throws -> PanelSnapshot {
         if fit {
             for _ in 0..<2 {
                 session.host.layoutSubtreeIfNeeded()
@@ -482,8 +581,10 @@ final class PanelChromeTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.12))
         session.host.layoutSubtreeIfNeeded()
         session.window.displayIfNeeded()
-        PanelSurface.prepare(session.window)
-        session.host.displayIfNeeded()
+        if prepareSurface {
+            PanelSurface.prepare(session.window)
+            session.host.displayIfNeeded()
+        }
         let measured = alignedFrames(session.store.localFrames(), mode: session.panel.viewMode)
         XCTAssertFalse(measured.isEmpty, measured.keys.sorted().joined(separator: ", "))
         let captured = try XCTUnwrap(capture(session.host))
@@ -700,22 +801,24 @@ final class PanelChromeTests: XCTestCase {
         ) else { return nil }
         rep.size = bounds.size
         guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        host.displayIgnoringOpacity(bounds, in: context)
-        NSGraphicsContext.restoreGraphicsState()
-        if imageSpread(rep) <= 1, let layer = host.layer {
-            context.cgContext.saveGState()
-            context.cgContext.scaleBy(x: scale, y: scale)
-            layer.render(in: context.cgContext)
-            context.cgContext.restoreGState()
-        }
-        if imageSpread(rep) <= 1 {
-            let pdf = NSPDFImageRep(data: host.dataWithPDF(inside: bounds))
+        host.effectiveAppearance.performAsCurrentDrawingAppearance {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
-            pdf?.draw(in: bounds)
+            host.displayIgnoringOpacity(bounds, in: context)
             NSGraphicsContext.restoreGraphicsState()
+            if imageSpread(rep) <= 1, let layer = host.layer {
+                context.cgContext.saveGState()
+                context.cgContext.scaleBy(x: scale, y: scale)
+                layer.render(in: context.cgContext)
+                context.cgContext.restoreGState()
+            }
+            if imageSpread(rep) <= 1 {
+                let pdf = NSPDFImageRep(data: host.dataWithPDF(inside: bounds))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                pdf?.draw(in: bounds)
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
         return (rep, CGFloat(rep.pixelsWide) / bounds.width)
     }
@@ -816,18 +919,29 @@ final class PanelChromeTests: XCTestCase {
         mode: PanelViewMode
     ) throws -> Bool {
         let headers = placedHeaders(frames, mode: mode)
-        let header = try XCTUnwrap(
+        let first = try XCTUnwrap(
             headers.min { $0.value.minY < $1.value.minY },
             frames.keys.sorted().joined(separator: ", ")
         )
-        let card = try XCTUnwrap(cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames))
-        let title = glyphFrames(id: header.key, header: header.value, card: card, frames: frames).title
-        let anchor = CGPoint(x: min(title.maxX + 8, header.value.maxX - 2), y: title.midY)
-        func score(_ flip: Bool) -> CGFloat {
-            let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
+        let firstCard = try XCTUnwrap(cardFrame(containing: CGPoint(x: first.value.midX, y: first.value.midY), in: frames))
+        let firstTitle = glyphFrames(id: first.key, header: first.value, card: firstCard, frames: frames).title
+        func headerScore(_ header: (key: String, value: CGRect), probe: PanelSnapshot) -> CGFloat {
+            guard let card = cardFrame(containing: CGPoint(x: header.value.midX, y: header.value.midY), in: frames) else {
+                return 0
+            }
+            let glyphs = glyphFrames(id: header.key, header: header.value, card: card, frames: frames)
+            let title = glyphs.title
+            let anchor = CGPoint(x: min(title.maxX + 8, header.value.maxX - 2), y: title.midY)
             guard let base = probe.color(at: anchor) else { return 0 }
+            let clearEnd = (glyphs.icons?.minX ?? glyphs.chevron?.minX ?? header.value.maxX) - 6
+            if clearEnd > anchor.x + 8 {
+                let clearMid = CGPoint(x: (anchor.x + clearEnd) / 2, y: title.midY)
+                if let sample = probe.color(at: clearMid), channelDelta(base, sample) > 4 {
+                    return 0
+                }
+            }
             var best: CGFloat = 0
-            let band = header.value.insetBy(dx: 0, dy: -8)
+            let band = header.value.insetBy(dx: 0, dy: -2)
             var y = band.minY
             while y < band.maxY {
                 var x = title.minX
@@ -839,16 +953,20 @@ final class PanelChromeTests: XCTestCase {
                 }
                 y += 2
             }
-            return best
+            return min(best, 40)
+        }
+        func score(_ flip: Bool) -> CGFloat {
+            let probe = PanelSnapshot(rep: rep, scale: scale, flipY: flip, frames: frames)
+            return headers.reduce(0) { $0 + headerScore($1, probe: probe) }
         }
         let upright = score(false)
         let flipped = score(true)
         if upright >= flipped, upright > 8 { return false }
         if flipped > 8 { return true }
-        let suffix = String(header.key.dropFirst("header-".count))
+        let suffix = String(first.key.dropFirst("header-".count))
         let measured = frames["header-title-" + suffix]
         XCTFail(
-            "could not orient upright \(upright) flipped \(flipped) title \(title) measured \(String(describing: measured)) card \(cardContrast(rep: rep, scale: scale, card: card)) spread \(imageSpread(rep)) px \(rep.pixelsWide)x\(rep.pixelsHigh) keys \(frames.keys.sorted().prefix(8).joined(separator: ","))"
+            "could not orient upright \(upright) flipped \(flipped) title \(firstTitle) measured \(String(describing: measured)) card \(cardContrast(rep: rep, scale: scale, card: firstCard)) spread \(imageSpread(rep)) px \(rep.pixelsWide)x\(rep.pixelsHigh) keys \(frames.keys.sorted().prefix(8).joined(separator: ","))"
         )
         return false
     }

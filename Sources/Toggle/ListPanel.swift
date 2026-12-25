@@ -73,6 +73,7 @@ struct ListPanel: View {
                             Text(id.title)
                                 .font(.callout.weight(on == true ? .semibold : .regular))
                                 .foregroundStyle(.primary)
+                                .reportPanelFrame(PanelFrameID.label(id), to: frameStore)
                             if let subtitle = ToggleActions.subtitle(id, controller: controller) {
                                 Text(subtitle)
                                     .font(.caption)
@@ -153,6 +154,7 @@ struct ListPanel: View {
                 on ? id.activeTint : Color.primary.opacity(IconPlate.offOpacity),
                 in: RoundedRectangle(cornerRadius: id.isMomentary ? 8 : 14, style: .circular)
             )
+            .reportPanelFrame(PanelFrameID.plate(id), to: frameStore)
             .overlay(alignment: .bottomTrailing) {
                 if controller.hasFailure(id) {
                     Image(systemName: "exclamationmark.circle.fill")

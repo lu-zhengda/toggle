@@ -36,6 +36,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case nightShift
     case trueTone
     case mute
+    case micMute
     case keepAwake
     case lowPowerMode
     case doNotDisturb
@@ -62,7 +63,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
 
     static let defaultOrder: [ToggleID] = [
         .wifi, .bluetooth, .airDrop, .airPods,
-        .darkMode, .nightShift, .trueTone, .mute,
+        .darkMode, .nightShift, .trueTone, .mute, .micMute,
         .keepAwake, .lowPowerMode, .doNotDisturb, .stageManager,
         .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
     ] + actionOrder
@@ -70,7 +71,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     var section: ToggleSection {
         switch self {
         case .wifi, .bluetooth, .airDrop, .airPods: .connectivity
-        case .darkMode, .nightShift, .trueTone, .mute: .displayAndSound
+        case .darkMode, .nightShift, .trueTone, .mute, .micMute: .displayAndSound
         case .keepAwake, .lowPowerMode, .doNotDisturb, .stageManager: .focusAndPower
         case .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide: .finderAndDock
         case .presentation, .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
@@ -97,6 +98,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
         case .nightShift: "Night Shift"
         case .trueTone: "True Tone"
         case .mute: "Mute"
+        case .micMute: "Mute Mic"
         case .keepAwake: "Keep Awake"
         case .lowPowerMode: "Low Power Mode"
         case .doNotDisturb: "Do Not Disturb"
@@ -127,7 +129,7 @@ enum ToggleID: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
 
     var hasDropdown: Bool {
         switch self {
-        case .airDrop, .airPods, .keepAwake, .mute, .darkMode, .hideDesktopIcons, .hiddenFiles, .presentation: true
+        case .airDrop, .airPods, .keepAwake, .mute, .micMute, .darkMode, .hideDesktopIcons, .hiddenFiles, .presentation: true
         case .wifi, .bluetooth, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb,
              .stageManager, .fileExtensions, .dockAutohide,
              .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
@@ -152,6 +154,7 @@ struct ToggleAvailability: Equatable, Sendable {
     var nightShiftAvailable: Bool
     var trueToneAvailable: Bool
     var lowPowerModeAvailable: Bool
+    var micMuteAvailable: Bool = true
 
     static let all = ToggleAvailability(
         wifiAvailable: true,
@@ -159,7 +162,8 @@ struct ToggleAvailability: Equatable, Sendable {
         airPodsAvailable: true,
         nightShiftAvailable: true,
         trueToneAvailable: true,
-        lowPowerModeAvailable: true
+        lowPowerModeAvailable: true,
+        micMuteAvailable: true
     )
 
     func isDisplayed(_ id: ToggleID) -> Bool {
@@ -168,7 +172,7 @@ struct ToggleAvailability: Equatable, Sendable {
         case .airPods: airPodsAvailable
         case .nightShift: nightShiftAvailable
         case .lowPowerMode: lowPowerModeAvailable
-        case .wifi, .airDrop, .darkMode, .trueTone, .mute, .keepAwake, .doNotDisturb,
+        case .wifi, .airDrop, .darkMode, .trueTone, .mute, .micMute, .keepAwake, .doNotDisturb,
              .stageManager, .hideDesktopIcons, .hiddenFiles, .fileExtensions, .dockAutohide,
              .presentation, .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             true
@@ -180,6 +184,7 @@ struct ToggleAvailability: Equatable, Sendable {
         switch id {
         case .wifi: return wifiAvailable
         case .trueTone: return trueToneAvailable
+        case .micMute: return micMuteAvailable
         default: return true
         }
     }
@@ -446,8 +451,9 @@ struct TogglePanelState: Equatable, Sendable {
                 !$0.inMoreMenu && !hidden.contains($0) && seen.insert($0).inserted
             }.prefix(favoriteLimit))
         } else {
-            let legacyOrder = ToggleID.defaultOrder.filter { $0 != .presentation }
-            let customized = !hidden.isEmpty || order.filter { $0 != .presentation } != legacyOrder
+            let introduced: Set<ToggleID> = [.presentation, .micMute]
+            let legacyOrder = ToggleID.defaultOrder.filter { !introduced.contains($0) }
+            let customized = !hidden.isEmpty || order.filter { !introduced.contains($0) } != legacyOrder
             favorites = customized ? [] : starterFavorites
         }
         return TogglePanelState(
