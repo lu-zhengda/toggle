@@ -9,7 +9,8 @@ extension SystemController {
             airPodsAvailable: airPodsAvailable,
             nightShiftAvailable: nightShiftAvailable,
             trueToneAvailable: trueToneAvailable,
-            lowPowerModeAvailable: lowPowerModeAvailable
+            lowPowerModeAvailable: lowPowerModeAvailable,
+            micMuteAvailable: micMuteAvailable
         )
     }
 }
@@ -25,10 +26,11 @@ enum ToggleActions {
         case .darkMode: controller.darkMode
         case .nightShift: controller.nightShift
         case .trueTone: controller.trueTone
-        case .mute: controller.muted
+        case .mute: controller.audioMuteSupported ? controller.muted : nil
+        case .micMute: controller.micMuteSupported ? controller.micMuted : nil
         case .keepAwake: controller.keepAwake
         case .lowPowerMode: controller.lowPowerMode
-        case .doNotDisturb: nil
+        case .doNotDisturb: controller.doNotDisturbActive
         case .stageManager: controller.stageManager
         case .hideDesktopIcons: !controller.hideDesktopIcons
         case .hiddenFiles: controller.showHiddenFiles
@@ -37,6 +39,28 @@ enum ToggleActions {
         case .presentation: controller.presentationPower != nil
         case .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             nil
+        }
+    }
+
+    /// Every channel's mute state, or nil for a control that is not a mute.
+    @MainActor
+    static func muteState(_ id: ToggleID, controller: SystemController) -> AudioMuteState? {
+        switch id {
+        case .mute: controller.muteState
+        case .micMute: controller.micMuteState
+        default: nil
+        }
+    }
+
+    @MainActor
+    static func setMuted(
+        _ target: Bool, for id: ToggleID, controller: SystemController, onMoved: (@MainActor () -> Void)? = nil
+    ) {
+        guard controller.canPerform(id) else { return }
+        switch id {
+        case .mute: controller.setMuted(target, onMoved: onMoved)
+        case .micMute: controller.setMicMuted(target, onMoved: onMoved)
+        default: break
         }
     }
 
@@ -58,7 +82,13 @@ enum ToggleActions {
         case .airPods:
             return controller.selectedAirPods?.name ?? "\(controller.airPodsDevices.count) pairs"
         case .mute:
+            guard controller.audioMuteSupported else { return "Unavailable" }
             return controller.audioDevices.first { $0.id == controller.audioOutputID }?.name
+        case .micMute:
+            guard controller.micMuteSupported else { return "Unavailable" }
+            return controller.audioInputDevices.first { $0.id == controller.audioInputID }?.name
+        case .doNotDisturb:
+            return controller.activeFocusName
         case .keepAwake:
             let now = controller.keepAwakeClock
             let remaining = controller.keepAwakeUntil.map {
@@ -71,7 +101,7 @@ enum ToggleActions {
             )
         case .hideDesktopIcons, .hiddenFiles, .fileExtensions:
             return isOn(id, controller: controller) == true ? "Shown" : "Hidden"
-        case .bluetooth, .darkMode, .nightShift, .trueTone, .lowPowerMode, .doNotDisturb, .presentation,
+        case .bluetooth, .darkMode, .nightShift, .trueTone, .lowPowerMode, .presentation,
              .stageManager, .dockAutohide,
              .screenSaver, .lockScreen, .sleepDisplay, .sleepNow, .clearClipboard, .ejectAllDisks, .emptyTrash:
             return nil
@@ -122,12 +152,13 @@ enum ToggleActions {
                 indefinite: controller.keepAwake && controller.keepAwakeUntil == nil
             )
         }
-        if id == .doNotDisturb || id.isMomentary { return "Action" }
+        if (id == .mute || id == .micMute), isOn(id, controller: controller) == nil { return "Unavailable" }
+        if id.isMomentary || (id == .doNotDisturb && controller.doNotDisturbActive == nil) { return "Action" }
         let on = isOn(id, controller: controller) == true
         let state: String
         switch id {
         case .hideDesktopIcons, .hiddenFiles, .fileExtensions: state = on ? "Shown" : "Hidden"
-        case .mute: state = on ? "Muted" : "Not muted"
+        case .mute, .micMute: state = on ? "Muted" : "Not muted"
         case .airPods: state = on ? "Connected" : "Disconnected"
         default: state = on ? "On" : "Off"
         }
@@ -156,6 +187,7 @@ enum ToggleActions {
         case .nightShift: controller.toggleNightShift()
         case .trueTone: controller.toggleTrueTone()
         case .mute: controller.toggleMute()
+        case .micMute: controller.toggleMicMute()
         case .keepAwake: controller.toggleKeepAwake()
         case .lowPowerMode: controller.toggleLowPowerMode()
         case .doNotDisturb: controller.toggleDoNotDisturb()
@@ -202,6 +234,12 @@ enum ToggleActions {
                 selectedID: String(controller.audioOutputID),
                 trailingAction: DeviceChoice(id: DeviceMenu.soundSettingsID, title: "Sound Settings…")
             )
+        case .micMute:
+            DeviceMenu.options(
+                devices: controller.audioInputDevices.map { DeviceChoice(id: String($0.id), title: $0.name) },
+                selectedID: String(controller.audioInputID),
+                trailingAction: DeviceChoice(id: DeviceMenu.soundSettingsID, title: "Sound Settings…")
+            )
         case .darkMode:
             SessionMenu.options(setting: .darkMode, active: controller.temporary[id], current: controller.darkMode)
         case .hideDesktopIcons:
@@ -236,6 +274,12 @@ enum ToggleActions {
                 controller.openSoundSettings()
             } else if let raw = UInt32(option.id) {
                 controller.selectAudioDevice(AudioDeviceID(raw))
+            }
+        case .micMute:
+            if option.id == DeviceMenu.soundSettingsID {
+                controller.openSoundSettings()
+            } else if let raw = UInt32(option.id) {
+                controller.selectAudioInputDevice(AudioDeviceID(raw))
             }
         case .darkMode, .hideDesktopIcons, .hiddenFiles, .presentation:
             if let setting = TemporarySetting(rawValue: id.rawValue) {

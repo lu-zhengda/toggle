@@ -103,7 +103,7 @@ final class RefreshIndependenceTests: XCTestCase {
         let controller = SystemController()
         defer { hold.release() }
         controller.darkMode = true
-        controller.muted = false
+        controller.muteState = .allUnmuted
         controller.refresh(
             probes: [
                 RefreshProbe(key: "darkMode") {
@@ -112,7 +112,7 @@ final class RefreshIndependenceTests: XCTestCase {
                 },
                 RefreshProbe(key: "mute") {
                     hold.wait()
-                    return .muted(true)
+                    return .mute(.allMuted)
                 },
             ],
             timeoutNanoseconds: 1_000_000_000
@@ -120,7 +120,7 @@ final class RefreshIndependenceTests: XCTestCase {
         controller.retireProbes(for: "darkMode")
         controller.retireProbes(for: "audio")
         controller.darkMode = true
-        controller.muted = false
+        controller.muteState = .allUnmuted
         hold.release()
         for _ in 0..<50 where !controller.hasLoadedState {
             try await Task.sleep(nanoseconds: 10_000_000)

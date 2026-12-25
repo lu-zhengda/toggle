@@ -236,7 +236,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .modifier(OptionHelp(title: "Back"))
-                Text(id == .mute ? "Audio Output" : id.title).font(.headline)
+                Text(id == .mute ? "Audio Output" : id == .micMute ? "Audio Input" : id.title).font(.headline)
                 Spacer(minLength: 0)
                 if let value = ToggleActions.subtitle(id, controller: controller) {
                     Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1)

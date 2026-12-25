@@ -65,7 +65,12 @@ final class SystemController: ObservableObject {
     @Published private(set) var keepAwakeChosenMinutes: Int?
     /// Advances while a timed Keep Awake session is running so the remaining-time label updates.
     @Published private(set) var keepAwakeClock = Date()
-    @Published var muted = false
+    @Published var muteState = AudioMuteState.allUnmuted
+    @Published var micMuteState = AudioMuteState.allUnmuted
+    /// False while a change to the input's mute could go unnoticed.
+    @Published var micMuteObserved = true { didSet { micMuteConfirmed = false } }
+    /// Whether the input was read after its listeners were last reported complete.
+    @Published private var micMuteConfirmed = false
     @Published var nightShift = false
     @Published var trueTone = false
     @Published var wifi = false
@@ -76,8 +81,12 @@ final class SystemController: ObservableObject {
     @Published var dockAutohide = false
     @Published var stageManager = false
     @Published var lowPowerMode = false
+    @Published var doNotDisturbActive: Bool?
+    @Published var activeFocusName: String?
     @Published var audioDevices: [AudioDevice] = []
     @Published var audioOutputID: AudioDeviceID = 0
+    @Published var audioInputDevices: [AudioDevice] = []
+    @Published var audioInputID: AudioDeviceID = 0
     @Published var airDropMode = "Off"
 
     // MARK: - Settings
@@ -113,6 +122,8 @@ final class SystemController: ObservableObject {
     var bluetoothSummaryReader: @Sendable () -> BluetoothConnectionSummary = {
         BluetoothPower.connectedDeviceSummary()
     }
+    var outputAudio = AudioAccess.output
+    var inputAudio = AudioAccess.input
     var alertPresenter: @MainActor (NSAlert) -> NSApplication.ModalResponse = { alert in
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal()
@@ -129,11 +140,23 @@ final class SystemController: ObservableObject {
     @Published private(set) var airPodsAvailable = false
     @Published private(set) var lowPowerModeAvailable = false
     @Published private(set) var wifiAvailable = false
+    @Published private(set) var micMuteAvailable = false
     @Published private(set) var accessibilityGranted = false
     @Published private(set) var automationAccess = AutomationAccess.needsApproval
 
+    var muted: Bool { muteState.muted }
+    var audioMuteSupported: Bool { muteState.supported }
+    var micMuted: Bool { micMuteState.muted }
+    var micMuteSupported: Bool { micMuteState.supported }
+    /// The menu bar shows this between reads, so it must not rest on an unwatched value.
+    var micMuteIndicated: Bool { micMuted && micMuteObserved && micMuteConfirmed }
+
     var audioOutputName: String {
         audioDevices.first { $0.id == audioOutputID }?.name ?? "Output"
+    }
+
+    var audioInputName: String {
+        audioInputDevices.first { $0.id == audioInputID }?.name ?? "Input"
     }
 
     var selectedAirPods: AirPodsDevice? {
@@ -152,6 +175,7 @@ final class SystemController: ObservableObject {
     private var settingsRefresh = SettingsRefresh()
     private var feedbackTask: Task<Void, Never>?
     private var airPodsPreferredID: String?
+    private var monitor: SystemMonitor?
 
     nonisolated private static let keepAwakeModeKey = "keepAwakeMode"
     nonisolated private static let defaultKeepAwakeMinutesKey = "defaultKeepAwakeMinutes"
@@ -193,7 +217,7 @@ final class SystemController: ObservableObject {
     /// Re-read each toggle on its own. A probe that does not return in time is left
     /// at the last known value and applied later if it still belongs to this refresh.
     func refresh() {
-        refresh(probes: Self.liveProbes(preferredAirPodsID: airPodsPreferredID))
+        refresh(probes: liveProbes())
     }
 
     func refresh(
@@ -210,7 +234,7 @@ final class SystemController: ObservableObject {
         }
         for probe in probes {
             let key = probe.key
-            let epoch = probeEpoch.captured(key)
+            let epoch = probeEpoch.beginRead(key)
             let read = probe.read
             watch(generation: generation, key: key, epoch: epoch, timeoutNanoseconds: timeoutNanoseconds, read: read)
         }
@@ -249,10 +273,10 @@ final class SystemController: ObservableObject {
         timeoutNanoseconds: UInt64 = ProbeTiming.budgetNanoseconds
     ) async -> FreshRead {
         let key = id.actionKey
-        let known = probes ?? Self.liveProbes(preferredAirPodsID: airPodsPreferredID)
+        let known = probes ?? liveProbes()
         let required = known.filter { ToggleID.control(for: $0.key) == id }
         guard !required.isEmpty else {
-            return id.isMomentary || [.keepAwake, .presentation, .doNotDisturb].contains(id) ? .current : .unreadable
+            return id.isMomentary || [.keepAwake, .presentation].contains(id) ? .current : .unreadable
         }
         let snapshot = probeEpoch
         /// Read device availability and state together, under one timeout.
@@ -266,6 +290,8 @@ final class SystemController: ObservableObject {
         for finding in findings {
             if case .unreadable = finding { return .unreadable }
         }
+        /// Older panel and monitor reads must not replace the value the link acts on.
+        probeEpoch.invalidate(required.map(\.key))
         for finding in findings { apply(finding) }
         reconcileTemporaryChange(key: key)
         return .current
@@ -285,7 +311,93 @@ final class SystemController: ObservableObject {
         if unsettledProbes == 0 { hasLoadedState = true }
     }
 
-    static func liveProbes(preferredAirPodsID: String?) -> [RefreshProbe] {
+    func startMonitoring() {
+        guard monitor == nil else { return }
+        let monitor = SystemMonitor(handlers: SystemMonitor.Handlers(
+            onDarkMode: { [weak self] in
+                self?.refreshTargeted([RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) }])
+            },
+            onAudioOutput: { [weak self] in self?.refreshOutput() },
+            onAudioInput: { [weak self] in self?.refreshInput() },
+            onAudioInputCoverage: { [weak self] in self?.micMuteObserved = $0 },
+            onLowPower: { [weak self] in
+                self?.refreshTargeted([
+                    RefreshProbe(key: "lowPower") {
+                        .lowPower(enabled: Self.readLowPowerMode(), available: Self.lowPowerModeSupported())
+                    },
+                ])
+            },
+            onDisplays: { [weak self] in
+                self?.refreshTargeted([
+                    RefreshProbe(key: "trueTone") {
+                        .trueTone(enabled: TrueTone.isEnabled(), available: TrueTone.isAvailable)
+                    },
+                    RefreshProbe(key: "nightShift") { .nightShift(NightShift.isEnabled()) },
+                ])
+            },
+            onWiFi: { [weak self] in
+                self?.refreshTargeted([
+                    RefreshProbe(key: "wifi") {
+                        let wifi = WiFiPower.state()
+                        return .wifi(isOn: wifi.isOn, available: wifi.available, networkName: wifi.networkName)
+                    },
+                ])
+            },
+            onBluetooth: { [weak self] in
+                guard let self else { return }
+                let preferred = self.airPodsPreferredID
+                self.refreshTargeted([
+                    RefreshProbe(key: "bluetooth") { .bluetooth(BluetoothPower.isOn()) },
+                    RefreshProbe(key: "airPods") {
+                        .airPods(AirPods.status(preferredID: preferred), preferredID: preferred)
+                    },
+                ])
+            },
+            onFocus: { [weak self] in
+                self?.refreshTargeted([
+                    RefreshProbe(key: "doNotDisturb") { .focus(FocusMode.currentState()) },
+                ])
+            }
+        ))
+        self.monitor = monitor
+        monitor.start()
+        refreshInput()
+    }
+
+    func stopMonitoring() {
+        monitor?.stop()
+        monitor = nil
+    }
+
+    /// Re-reads targeted probes in response to live OS notifications without
+    /// cancelling an in-flight full refresh.
+    func refreshTargeted(_ probes: [RefreshProbe]) {
+        for probe in probes {
+            let key = probe.key
+            let epoch = probeEpoch.beginRead(key)
+            let read = probe.read
+            Task { @MainActor [weak self] in
+                let finding = await Self.blocking(read)
+                guard let self, self.probeEpoch.accepts(key: key, captured: epoch) else { return }
+                if case .unreadable = finding { return }
+                self.apply(finding)
+                self.reconcileTemporaryChange(key: key)
+            }
+        }
+    }
+
+    func refreshOutput() { refreshTargeted(Self.outputProbes(outputAudio)) }
+    func refreshInput() { refreshTargeted(Self.inputProbes(inputAudio)) }
+
+    private func liveProbes() -> [RefreshProbe] {
+        Self.liveProbes(preferredAirPodsID: airPodsPreferredID, output: outputAudio, input: inputAudio)
+    }
+
+    static func liveProbes(
+        preferredAirPodsID: String?,
+        output: AudioAccess = .output,
+        input: AudioAccess = .input
+    ) -> [RefreshProbe] {
         [
             RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) },
             RefreshProbe(key: "desktopIcons") { SessionEffects.probe(.hideDesktopIcons) },
@@ -307,11 +419,22 @@ final class SystemController: ObservableObject {
             RefreshProbe(key: "lowPower") {
                 .lowPower(enabled: readLowPowerMode(), available: lowPowerModeSupported())
             },
-            RefreshProbe(key: "mute") { .muted(readMuted()) },
-            RefreshProbe(key: "audio") {
-                .audio(devices: AudioOutput.outputDevices(), current: AudioOutput.currentDeviceID())
-            },
+            RefreshProbe(key: "doNotDisturb") { .focus(FocusMode.currentState()) },
             RefreshProbe(key: "accessibility") { .accessibility(AXIsProcessTrusted()) },
+        ] + outputProbes(output) + inputProbes(input)
+    }
+
+    private static func outputProbes(_ access: AudioAccess) -> [RefreshProbe] {
+        [
+            RefreshProbe(key: "audio") { .audio(devices: access.devices(), current: access.current()) },
+            RefreshProbe(key: "mute") { .mute(access.currentMuteState()) },
+        ]
+    }
+
+    private static func inputProbes(_ access: AudioAccess) -> [RefreshProbe] {
+        [
+            RefreshProbe(key: "audioInput") { .audioInput(devices: access.devices(), current: access.current()) },
+            RefreshProbe(key: "micMute") { .micMute(access.currentMuteState()) },
         ]
     }
 
@@ -366,13 +489,30 @@ final class SystemController: ObservableObject {
             lowPowerModeAvailable = available
             guard !busyActions.contains("lowPower") else { return }
             lowPowerMode = enabled
-        case .muted(let value):
+        case .mute(let value):
             guard !busyActions.contains("mute") else { return }
-            muted = value
+            muteState = value
         case .audio(let devices, let current):
             guard !busyActions.contains("audio") else { return }
             audioDevices = devices
             audioOutputID = current
+        case .micMute(let value):
+            guard !busyActions.contains("micMute") else { return }
+            micMuteState = value
+            if micMuteObserved {
+                micMuteConfirmed = true
+            } else if value.supported {
+                monitor?.recheckAudio()
+            }
+        case .audioInput(let devices, let current):
+            guard !busyActions.contains("audioInput") else { return }
+            audioInputDevices = devices
+            audioInputID = current
+            micMuteAvailable = !devices.isEmpty
+        case .focus(let state):
+            guard !busyActions.contains("doNotDisturb") else { return }
+            doNotDisturbActive = state?.isActive
+            activeFocusName = state?.subtitle
         case .accessibility(let granted):
             accessibilityGranted = granted
             clearPermissionFailureIfGranted()
@@ -491,7 +631,7 @@ final class SystemController: ObservableObject {
         case .doNotDisturb: openSystemSettingsPane("x-apple.systempreferences:com.apple.Focus-Settings.extension")
         case .bluetooth, .airPods: openBluetoothSettings()
         case .wifi: openSystemSettingsPane("x-apple.systempreferences:com.apple.wifi-settings-extension")
-        case .mute: openSoundSettings()
+        case .mute, .micMute: openSoundSettings()
         case .lowPowerMode: openSystemSettingsPane("x-apple.systempreferences:com.apple.Battery-Settings.extension")
         case .darkMode, .ejectAllDisks, .emptyTrash: openAutomationSettings()
         case .trueTone, .nightShift: openSystemSettingsPane("x-apple.systempreferences:com.apple.Displays-Settings.extension")
@@ -587,15 +727,19 @@ final class SystemController: ObservableObject {
         probeEpoch.invalidate(ProbeEpoch.keysRetired(byAction: key))
     }
 
+    private func endAction(_ key: String) {
+        retireProbes(for: key)
+        busyActions.remove(key)
+        reconcileTemporaryChange(key: key)
+    }
+
     func finishAction(
         _ key: String,
         success: Bool,
         successMessage: String,
         failureMessage: String
     ) {
-        retireProbes(for: key)
-        busyActions.remove(key)
-        reconcileTemporaryChange(key: key)
+        endAction(key)
         showFeedback(
             success ? successMessage : failureMessage,
             symbol: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
@@ -799,27 +943,145 @@ final class SystemController: ObservableObject {
         setKeepAwake(!keepAwake, minutes: keepAwake ? nil : defaultKeepAwakeMinutes)
     }
 
+    /// Re-evaluates a timed Keep Awake session after system wake or a wall-clock jump.
+    func reconcileKeepAwakeDeadline(now: Date = Date()) {
+        guard keepAwake, let until = keepAwakeUntil else { return }
+        if until <= now {
+            setKeepAwake(false)
+            return
+        }
+        keepAwakeTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.setKeepAwake(false) }
+        keepAwakeTimer = work
+        DispatchQueue.main.asyncAfter(
+            wallDeadline: .now() + max(0, until.timeIntervalSince(now)),
+            execute: work
+        )
+        watchKeepAwakeClock()
+    }
+
     // MARK: - Mute
 
     func toggleMute() {
-        let target = !muted
-        performBooleanAction(
-            key: "mute",
-            title: "Mute",
-            target: target,
-            apply: { [weak self] in self?.muted = $0 },
-            operation: {
-                await Shell.execute(
-                    "/usr/bin/osascript",
-                    ["-e", "set volume output muted \(target)"]
-                ).success
-            },
-            read: { Self.readMuted() }
-        )
+        guard muteState.supported else {
+            showFeedback("Output doesn’t support mute.", symbol: "speaker.slash.fill", isError: true, control: .mute)
+            refreshOutput()
+            return
+        }
+        setMuted(!muted)
     }
 
-    nonisolated private static func readMuted() -> Bool {
-        Shell.osascript("output muted of (get volume settings)").lowercased() == "true"
+    /// Acts only on the device whose state was last read. If another one becomes
+    /// the default before anything is written, `onMoved` runs instead of
+    /// reporting a failure, so a link can read the new device and try again.
+    /// Once a channel has been tried, the change is reported and never repeated
+    /// on the new device.
+    func setMuted(_ target: Bool, onMoved: (@MainActor () -> Void)? = nil) {
+        guard beginAction("mute") else { return }
+        let device = audioOutputID
+        let access = outputAudio
+        Task { [weak self] in
+            let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
+            guard let self else { return }
+            self.muteState = outcome.state
+            if outcome.result == .moved, let onMoved {
+                self.endAction("mute")
+                self.refreshOutput()
+                onMoved()
+                return
+            }
+            self.finishAction(
+                "mute",
+                success: outcome.result == .confirmed,
+                successMessage: "Mute is \(target ? "on" : "off").",
+                failureMessage: Self.muteFailure(outcome, title: "Mute", device: "Output")
+            )
+            self.refreshOutput()
+        }
+    }
+
+    private static func muteFailure(_ outcome: MuteChange, title: String, device: String) -> String {
+        switch outcome.result {
+        case .moved, .interrupted: "\(device) changed before \(title) finished."
+        case .confirmed, .failed:
+            outcome.state.supported ? "Couldn’t change \(title)." : "\(device) doesn’t support mute."
+        }
+    }
+
+    // MARK: - Mute Mic
+
+    /// Without a readable state there is no opposite to switch to, and a guess
+    /// could open or close the microphone against the user's intent.
+    func toggleMicMute() {
+        guard micMuteState.supported || !micMuteAvailable else {
+            showFeedback("Input doesn’t support mute.", symbol: "mic.slash.fill", isError: true, control: .micMute)
+            refreshInput()
+            return
+        }
+        setMicMuted(!micMuted)
+    }
+
+    /// Bound to one device in the same way as `setMuted`.
+    func setMicMuted(_ target: Bool, onMoved: (@MainActor () -> Void)? = nil) {
+        guard micMuteAvailable else {
+            showFeedback("No audio input.", symbol: "mic.slash.fill", isError: true, control: .micMute)
+            return
+        }
+        guard beginAction("micMute") else { return }
+        let device = audioInputID
+        let access = inputAudio
+        Task { [weak self] in
+            let outcome = await Self.offMain { access.changeMute(to: target, on: device) }
+            guard let self else { return }
+            self.micMuteState = outcome.state
+            if outcome.result == .moved, let onMoved {
+                self.endAction("micMute")
+                self.refreshInput()
+                onMoved()
+                return
+            }
+            self.finishAction(
+                "micMute",
+                success: outcome.result == .confirmed,
+                successMessage: target ? "Microphone muted." : "Microphone unmuted.",
+                failureMessage: Self.muteFailure(outcome, title: "Mute Mic", device: "Input")
+            )
+            self.refreshInput()
+        }
+    }
+
+    func selectAudioInputDevice(_ id: AudioDeviceID) {
+        guard beginAction("audioInput") else { return }
+        let access = inputAudio
+        Task { [weak self] in
+            let selected = await Self.offMain { access.select(id) }
+            guard let snapshot = await self?.settledSnapshot(access, action: "audioInput"), let self else { return }
+            self.audioInputDevices = snapshot.devices
+            self.audioInputID = snapshot.current
+            self.micMuteAvailable = !snapshot.devices.isEmpty
+            self.micMuteState = snapshot.mute
+            self.finishAction(
+                "audioInput",
+                success: selected && snapshot.current == id,
+                successMessage: "Audio input: \(self.audioInputName).",
+                failureMessage: "Couldn’t switch audio input."
+            )
+            self.refreshInput()
+        }
+    }
+
+    /// A system event during the read starts a newer one, so what was read may
+    /// be out of date. Read again instead of publishing over the newer value.
+    private func settledSnapshot(_ access: AudioAccess, action: String) async -> AudioSnapshot {
+        let keys = ProbeEpoch.keysRetired(byAction: action)
+        var snapshot = AudioSnapshot(devices: [], current: 0, mute: .unavailable)
+        for _ in 0..<3 {
+            let started = keys.map(probeEpoch.captured)
+            snapshot = await Self.offMain { access.snapshot() }
+            if keys.map(probeEpoch.captured) == started { return snapshot }
+        }
+        snapshot.mute = .unavailable
+        return snapshot
     }
 
     // MARK: - Night Shift
@@ -996,6 +1258,19 @@ final class SystemController: ObservableObject {
     ) {
         let preferredID = airPodsPreferredID
         Task { [weak self] in
+            let btOn = await Self.offMain { BluetoothPower.isOn() }
+            if target, !btOn {
+                guard let self else { return }
+                self.airPodsConnected = false
+                self.bluetooth = false
+                self.finishAction(
+                    "airPods",
+                    success: false,
+                    successMessage: "",
+                    failureMessage: "Turn on Bluetooth to connect \(deviceName)."
+                )
+                return
+            }
             let operationSucceeded = await Self.offMain {
                 AirPods.setConnected(deviceID: deviceID, connected: target)
             }
@@ -1033,34 +1308,35 @@ final class SystemController: ObservableObject {
         }
         accessibilityGranted = true
         guard beginAction("doNotDisturb") else { return }
-
-        let script = """
-        tell application "System Events"
-            tell application process "ControlCenter"
-                set ccItem to first menu bar item of menu bar 1 whose description contains "Control Center"
-                click ccItem
-                delay 0.4
-                try
-                    click (first button of window 1 whose description is "Focus")
-                    delay 0.4
-                    click (first button of window 1 whose description contains "Do Not Disturb")
-                on error errorMessage number errorNumber
-                    key code 53
-                    error errorMessage number errorNumber
-                end try
-                delay 0.2
-                key code 53
-            end tell
-        end tell
-        """
         Task { [weak self] in
-            let result = await Shell.execute("/usr/bin/osascript", ["-e", script])
+            let before = await Self.offMain { FocusMode.currentState() }
+            let result: CommandResult?
+            if let target = before?.toggleTarget {
+                result = await Shell.execute("/usr/bin/osascript", ["-e", FocusMode.toggleScript, target])
+            } else {
+                result = nil
+            }
+            let updated = await Self.offMain {
+                var state = FocusMode.currentState()
+                if result?.success == true {
+                    for _ in 0..<10 {
+                        if before?.confirmsToggle(to: state) == true { break }
+                        Thread.sleep(forTimeInterval: 0.1)
+                        state = FocusMode.currentState()
+                    }
+                }
+                return state
+            }
             guard let self else { return }
+            self.doNotDisturbActive = updated?.isActive
+            self.activeFocusName = updated?.subtitle
             self.finishAction(
                 "doNotDisturb",
-                success: result.success,
-                successMessage: "Do Not Disturb toggled.",
-                failureMessage: "Check Do Not Disturb in Control Center → Focus."
+                success: result?.success == true && before?.confirmsToggle(to: updated) == true,
+                successMessage: updated?.isActive == true ? "Do Not Disturb is on." : "Focus is off.",
+                failureMessage: result?.isAutomationDenied == true
+                    ? "Allow Automation in Settings."
+                    : "Check Do Not Disturb in Control Center → Focus."
             )
         }
     }
@@ -1080,15 +1356,14 @@ final class SystemController: ObservableObject {
                     ["write", "-g", "AppleShowAllExtensions", "-bool", target ? "true" : "false"]
                 )
                 guard result.success else { return false }
-                return await Shell.execute("/usr/bin/killall", ["Finder"], timeout: 5).success
+                return await SystemPreferences.reloadProcessIfRunning("Finder")
             },
             read: { Self.readFileExtensions() }
         )
     }
 
     nonisolated private static func readFileExtensions() -> Bool {
-        let value = Shell.run("/usr/bin/defaults", ["read", "-g", "AppleShowAllExtensions"])
-        return SystemParsing.bool(fromDefaultsOutput: value)
+        SystemPreferences.readBool(domain: nil, key: "AppleShowAllExtensions")
     }
 
     // MARK: - Dock Auto-hide
@@ -1106,15 +1381,14 @@ final class SystemController: ObservableObject {
                     ["write", "com.apple.dock", "autohide", "-bool", target ? "true" : "false"]
                 )
                 guard result.success else { return false }
-                return await Shell.execute("/usr/bin/killall", ["Dock"], timeout: 5).success
+                return await SystemPreferences.reloadProcessIfRunning("Dock")
             },
             read: { Self.readDockAutohide() }
         )
     }
 
     nonisolated private static func readDockAutohide() -> Bool {
-        let value = Shell.run("/usr/bin/defaults", ["read", "com.apple.dock", "autohide"])
-        return SystemParsing.bool(fromDefaultsOutput: value)
+        SystemPreferences.readBool(domain: "com.apple.dock", key: "autohide")
     }
 
     // MARK: - Stage Manager
@@ -1132,15 +1406,14 @@ final class SystemController: ObservableObject {
                     ["write", "com.apple.WindowManager", "GloballyEnabled", "-bool", target ? "true" : "false"]
                 )
                 guard result.success else { return false }
-                return await Shell.execute("/usr/bin/killall", ["WindowManager"], timeout: 5).success
+                return await SystemPreferences.reloadProcessIfRunning("WindowManager")
             },
             read: { Self.readStageManager() }
         )
     }
 
     nonisolated private static func readStageManager() -> Bool {
-        let value = Shell.run("/usr/bin/defaults", ["read", "com.apple.WindowManager", "GloballyEnabled"])
-        return SystemParsing.bool(fromDefaultsOutput: value)
+        SystemPreferences.readBool(domain: "com.apple.WindowManager", key: "GloballyEnabled")
     }
 
     // MARK: - Low Power Mode
@@ -1153,7 +1426,16 @@ final class SystemController: ObservableObject {
 
         Task { [weak self] in
             let result = await Self.offMain { LowPowerMode.setEnabled(target) }
-            let actual = await Self.offMain { Self.readLowPowerMode() }
+            let actual = await Self.offMain { () -> Bool in
+                if case .success = result {
+                    for _ in 0..<30 {
+                        let current = Self.readLowPowerMode()
+                        if current == target { return current }
+                        Thread.sleep(forTimeInterval: 0.05)
+                    }
+                }
+                return Self.readLowPowerMode()
+            }
             guard let self else { return }
 
             self.lowPowerMode = actual
@@ -1206,26 +1488,20 @@ final class SystemController: ObservableObject {
 
     func selectAudioDevice(_ id: AudioDeviceID) {
         guard beginAction("audio") else { return }
+        let access = outputAudio
         Task { [weak self] in
-            let outcome = await Self.offMain {
-                let success = AudioOutput.setDevice(id)
-                return (
-                    success: success,
-                    devices: AudioOutput.outputDevices(),
-                    current: AudioOutput.currentDeviceID(),
-                    muted: Self.readMuted()
-                )
-            }
-            guard let self else { return }
-            self.audioDevices = outcome.devices
-            self.audioOutputID = outcome.current
-            self.muted = outcome.muted
+            let selected = await Self.offMain { access.select(id) }
+            guard let snapshot = await self?.settledSnapshot(access, action: "audio"), let self else { return }
+            self.audioDevices = snapshot.devices
+            self.audioOutputID = snapshot.current
+            self.muteState = snapshot.mute
             self.finishAction(
                 "audio",
-                success: outcome.success && outcome.current == id,
+                success: selected && snapshot.current == id,
                 successMessage: "Audio output: \(self.audioOutputName).",
                 failureMessage: "Couldn’t switch audio output."
             )
+            self.refreshOutput()
         }
     }
 
@@ -1244,11 +1520,7 @@ final class SystemController: ObservableObject {
             )
             var reloadSucceeded = false
             if result.success {
-                reloadSucceeded = await Shell.execute(
-                    "/usr/bin/killall",
-                    ["sharingd"],
-                    timeout: 5
-                ).success
+                reloadSucceeded = await SystemPreferences.reloadSharingDaemon()
             }
             let actual = await Self.offMain { Self.readAirDrop() }
             guard let self else { return }
@@ -1263,8 +1535,11 @@ final class SystemController: ObservableObject {
     }
 
     nonisolated private static func readAirDrop() -> String {
-        let value = Shell.run("/usr/bin/defaults", ["read", "com.apple.sharingd", "DiscoverableMode"])
-        return Self.airDropModes.contains(value) ? value : "Off"
+        guard let value = SystemPreferences.readString(domain: "com.apple.sharingd", key: "DiscoverableMode"),
+              Self.airDropModes.contains(value) else {
+            return "Off"
+        }
+        return value
     }
 
     // MARK: - Momentary actions
@@ -1286,7 +1561,9 @@ final class SystemController: ObservableObject {
                 "eject",
                 success: result.success,
                 successMessage: "Ejectable disks were ejected.",
-                failureMessage: "One or more disks couldn’t be ejected."
+                failureMessage: result.isAutomationDenied
+                    ? "Allow Automation in Settings."
+                    : "One or more disks couldn’t be ejected."
             )
         }
     }
@@ -1351,7 +1628,9 @@ final class SystemController: ObservableObject {
                 "emptyTrash",
                 success: result.success,
                 successMessage: "Trash emptied.",
-                failureMessage: "Couldn’t empty the Trash."
+                failureMessage: result.isAutomationDenied
+                    ? "Allow Automation in Settings."
+                    : "Couldn’t empty the Trash."
             )
         }
     }

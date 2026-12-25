@@ -70,7 +70,11 @@ struct GridTile: View {
     }
 
     private var optionsTitle: String {
-        id == .mute ? "Audio Output" : "\(id.title) Options"
+        switch id {
+        case .mute: "Audio Output"
+        case .micMute: "Audio Input"
+        default: "\(id.title) Options"
+        }
     }
 
     private var plate: some View {

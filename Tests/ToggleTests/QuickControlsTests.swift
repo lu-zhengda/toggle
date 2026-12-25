@@ -93,7 +93,7 @@ final class QuickControlsTests: XCTestCase {
         let state = restored.state
         let runs = state.panelRuns(using: .all)
         XCTAssertEqual(runs.first?.section, .displayAndSound)
-        XCTAssertEqual(runs.first?.ids, [.darkMode, .trueTone, .nightShift, .mute])
+        XCTAssertEqual(runs.first?.ids, [.darkMode, .trueTone, .nightShift, .mute, .micMute])
         let preview = SettingsPreview.make(state: state, availability: .all)
         XCTAssertEqual(preview.groups[1].id, .section(.displayAndSound))
         XCTAssertFalse(preview.visibleOrder.contains(.fileExtensions))

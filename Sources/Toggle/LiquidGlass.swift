@@ -52,15 +52,17 @@ struct AdaptiveGlassModifier<S: InsettableShape>: ViewModifier {
 
     @ViewBuilder
     private func translucent(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            content.glassEffect(modernGlass, in: shape)
-        } else {
-            content.background(.regularMaterial, in: shape)
+        content.background {
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                Color.clear.glassEffect(modernGlass, in: shape)
+            } else {
+                Color.clear.background(.regularMaterial, in: shape)
+            }
+            #else
+            Color.clear.background(.regularMaterial, in: shape)
+            #endif
         }
-        #else
-        content.background(.regularMaterial, in: shape)
-        #endif
     }
 
     #if compiler(>=6.2)

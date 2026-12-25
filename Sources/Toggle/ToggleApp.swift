@@ -35,16 +35,26 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = recovery
         controller.energy.recover()
+        controller.startMonitoring()
         ShortcutRegistration.shared.start { [weak self] in self?.toggleKeyboardPanel() }
         NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(clockChanged), name: NSWorkspace.didWakeNotification, object: nil
+            self, selector: #selector(systemDidWake), name: NSWorkspace.didWakeNotification, object: nil
         )
         NotificationCenter.default.addObserver(
             self, selector: #selector(clockChanged), name: .NSSystemClockDidChange, object: nil
         )
     }
 
+    @objc private func systemDidWake() {
+        controller.reconcileKeepAwakeDeadline(now: Date())
+        if !controller.temporary.isEmpty {
+            Task { [controller] in await controller.checkSessionDeadlines(now: Date()) }
+        }
+        controller.refresh()
+    }
+
     @objc private func clockChanged() {
+        controller.reconcileKeepAwakeDeadline(now: Date())
         guard !controller.temporary.isEmpty else { return }
         Task { [controller] in await controller.checkSessionDeadlines(now: Date()) }
     }
@@ -60,6 +70,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        controller.stopMonitoring()
         controller.energy.resumeAll()
         ShortcutRegistration.shared.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -80,7 +91,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
             keyboardPanel.orderOut(nil)
             return
         }
-        let window = KeyboardPanel(
+        let window = keyboardPanel ?? KeyboardPanel(
             controller: controller, panel: panel,
             openSettings: { [weak self] in self?.openSettings() }
         )
@@ -100,6 +111,7 @@ private struct MenuBarLabel: View {
         if controller.feedback?.isError == true { return Image(systemName: "exclamationmark.triangle.fill") }
         if controller.temporary[.presentation]?.needsRetry == false { return Image(systemName: "rectangle.on.rectangle") }
         if controller.keepAwake { return Image(systemName: "cup.and.saucer.fill") }
+        if controller.micMuteIndicated { return Image(systemName: "mic.slash.fill") }
         return Image(nsImage: ToggleMark.menuBarImage)
     }
 
@@ -108,6 +120,7 @@ private struct MenuBarLabel: View {
         if controller.feedback?.isError == true { parts.append("Action failed") }
         if controller.temporary[.presentation]?.needsRetry == false { parts.append("Presenting") }
         if controller.keepAwake { parts.append("Keep Awake is on") }
+        if controller.micMuteIndicated { parts.append("Microphone is muted") }
         return parts.joined(separator: ", ")
     }
 }
