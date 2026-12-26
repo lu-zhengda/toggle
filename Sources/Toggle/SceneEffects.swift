@@ -303,7 +303,13 @@ enum LiveSceneBridge {
         case (.mute, .bool(let muted)):
             guard let uid = targetID, !uid.isEmpty else { return false }
             return await offMain {
-                audio.setMuted(muted, uid) == .complete
+                let result = audio.setMuted(muted, uid)
+                /// A partial channel write can leave a mixed state, which has no
+                /// Boolean readback. Undo it here while the exact UID is known.
+                if result == .partial, audio.muteState(uid) == .mixed {
+                    _ = audio.setMuted(!muted, uid)
+                }
+                return result == .complete
             }
         case (.airDrop, .string(let mode)):
             guard SystemController.airDropModes.contains(mode) else { return false }

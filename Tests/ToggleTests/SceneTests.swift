@@ -300,6 +300,57 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(controller.feedback?.isError, true)
     }
 
+    func testFailedActivationPreservesAnInterveningAirDropChoice() async throws {
+        let fixture = SceneFixture()
+        var effects = fixture.effects
+        effects.read = { key, _ in
+            await MainActor.run {
+                if key == .airDrop { fixture.values[key] = .string("Everyone") }
+                return fixture.values[key]
+            }
+        }
+        let controller = SceneController(effects: effects, defaults: try freshDefaults())
+        let focus = try XCTUnwrap(controller.scene(withID: "builtin.focus"))
+        await controller.activate(focus)
+        XCTAssertEqual(fixture.writes.filter { $0.0 == .airDrop }.map { $0.1 }, [.string("Off")])
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.values[.darkMode], .bool(false))
+    }
+
+    func testRollbackDefersUnreadableSettingsUntilRecovery() async throws {
+        let fixture = SceneFixture()
+        var effects = fixture.effects
+        effects.read = { key, _ in
+            if key == .airDrop { return nil }
+            return await fixture.effects.read(key, nil)
+        }
+        let defaults = try freshDefaults()
+        let controller = SceneController(effects: effects, defaults: defaults)
+        await controller.activate(try XCTUnwrap(controller.scene(withID: "builtin.focus")))
+        XCTAssertEqual(fixture.writes.filter { $0.0 == .airDrop }.count, 1)
+        XCTAssertEqual(controller.active?.needsRetry, true)
+        let recovered = SceneController(effects: fixture.effects, defaults: defaults)
+        await recovered.recoverScene()
+        XCTAssertNil(recovered.active)
+        XCTAssertEqual(fixture.values[.airDrop], .string("Contacts Only"))
+    }
+
+    func testRestoreChecksEachSettingAfterEarlierWrites() async throws {
+        let fixture = SceneFixture()
+        var effects = fixture.effects
+        effects.write = { key, value, targetID, reload in
+            if key == .darkMode, value == .bool(false) {
+                await MainActor.run { fixture.values[.airDrop] = .string("Everyone") }
+            }
+            return await fixture.effects.write(key, value, targetID, reload)
+        }
+        let controller = SceneController(effects: effects, defaults: try freshDefaults())
+        await controller.activate(try XCTUnwrap(controller.scene(withID: "builtin.focus")))
+        await controller.restoreActive()
+        XCTAssertEqual(fixture.values[.airDrop], .string("Everyone"))
+        XCTAssertNil(controller.active)
+    }
+
     func testPartialWriteFailureRollsBackAlreadyChangedSettings() async throws {
         let fixture = SceneFixture()
         fixture.failingWrites.insert(.dockAutohide)
