@@ -22,6 +22,13 @@ final class SystemParsingTests: XCTestCase {
         XCTAssertTrue(SystemParsing.bool(fromDefaultsOutput: "", default: true))
     }
 
+    func testLowPowerAvailabilityRequiresAnExactKeyAndRecognizedValue() {
+        for text in ["notlowpowermode 1", "lowpowermode", "lowpowermode unknown", "lowpowermode 2"] {
+            XCTAssertNil(SystemParsing.lowPowerModeValue(in: text), text)
+        }
+        XCTAssertEqual(SystemParsing.lowPowerModeValue(in: "lowpowermode n/a\n lowpowermode 1"), true)
+    }
+
     func testLowPowerModeParsing() {
         let enabled = """
         System-wide power settings:

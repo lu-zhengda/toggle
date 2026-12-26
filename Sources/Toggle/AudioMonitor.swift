@@ -118,6 +118,7 @@ final class AudioMonitor {
         clear(&system)
         clear(&output)
         clear(&input)
+        if reportedCoverage == true { handlers.onInputCoverage(false) }
         reportedCoverage = nil
     }
 

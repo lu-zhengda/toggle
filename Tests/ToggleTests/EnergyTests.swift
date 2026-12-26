@@ -9,6 +9,17 @@ final class EnergyTests: XCTestCase {
 
     // MARK: - Power reading
 
+    func testBatteryReadingRejectsNonFiniteOrOutOfRangeTelemetry() {
+        for raw in [Double.nan, Double.infinity, Double.greatestFiniteMagnitude] {
+            let reading = PowerReading(registry: [
+                "BatteryInstalled": true, "MaxCapacity": 100, "CurrentCapacity": raw,
+                "PowerTelemetryData": ["SystemLoad": Double.infinity],
+            ])
+            XCTAssertNil(reading.watts)
+            XCTAssertEqual(reading.percent, raw.isFinite ? 100 : nil)
+        }
+    }
+
     func testDesktopReportsLoadInWatts() {
         let reading = PowerReading(registry: [
             "BatteryInstalled": false,

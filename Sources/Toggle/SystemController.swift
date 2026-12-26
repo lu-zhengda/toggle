@@ -68,7 +68,7 @@ final class SystemController: ObservableObject {
     @Published var muteState = AudioMuteState.allUnmuted
     @Published var micMuteState = AudioMuteState.allUnmuted
     /// False while a change to the input's mute could go unnoticed.
-    @Published var micMuteObserved = true { didSet { micMuteConfirmed = false } }
+    @Published var micMuteObserved = false { didSet { micMuteConfirmed = false } }
     /// Whether the input was read after its listeners were last reported complete.
     @Published private var micMuteConfirmed = false
     @Published var nightShift = false

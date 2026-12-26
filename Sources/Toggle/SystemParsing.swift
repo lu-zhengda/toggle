@@ -29,11 +29,13 @@ enum SystemParsing {
     }
 
     static func lowPowerModeValue(in output: String) -> Bool? {
-        for line in output.components(separatedBy: .newlines)
-            where line.lowercased().contains("lowpowermode") {
-            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            if let value = parts.last {
-                return value == "1" || value.lowercased() == "true"
+        for line in output.split(whereSeparator: \.isNewline) {
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard parts.count == 2, parts[0].lowercased() == "lowpowermode" else { continue }
+            switch parts[1].lowercased() {
+            case "1", "true": return true
+            case "0", "false": return false
+            default: continue
             }
         }
         return nil

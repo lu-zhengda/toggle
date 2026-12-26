@@ -14,7 +14,10 @@ struct PowerReading: Equatable, Sendable {
     init() {}
 
     init(registry: [String: Any]) {
-        func number(_ key: String) -> Double? { (registry[key] as? NSNumber)?.doubleValue }
+        func number(_ key: String) -> Double? {
+            guard let value = (registry[key] as? NSNumber)?.doubleValue, value.isFinite else { return nil }
+            return value
+        }
         func flag(_ key: String) -> Bool { (registry[key] as? NSNumber)?.boolValue ?? false }
         let telemetry = registry["PowerTelemetryData"] as? [String: Any]
         let load = ((telemetry?["SystemLoad"] as? NSNumber)?.doubleValue ?? 0) / 1000
@@ -25,24 +28,25 @@ struct PowerReading: Equatable, Sendable {
             charging = flag("IsCharging")
             let full = number("MaxCapacity") ?? 0
             if let current = number("CurrentCapacity"), full > 0 {
-                percent = min(100, max(0, Int((current / full * 100).rounded())))
+                percent = Int((min(1, max(0, current / full)) * 100).rounded())
             }
             if let minutes = number("TimeRemaining"), minutes > 0, minutes < 65535, onBattery || charging {
                 minutesRemaining = Int(minutes)
             }
             let volts = (number("Voltage") ?? 0) / 1000
             let milliampHours = number("AppleRawMaxCapacity") ?? (full > 100 ? full : 0)
-            if volts > 0, milliampHours > 0 {
-                capacityWattHours = milliampHours / 1000 * volts
+            let capacity = milliampHours / 1000 * volts
+            if volts > 0, capacity.isFinite, capacity > 0 {
+                capacityWattHours = capacity
             }
             let milliamps = Double((registry["Amperage"] as? NSNumber)?.int64Value ?? 0)
             if onBattery, milliamps < 0 {
                 discharge = -milliamps / 1000 * volts
             }
         }
-        if discharge > 0 {
+        if discharge.isFinite, discharge > 0 {
             watts = discharge
-        } else if load > 0 {
+        } else if load.isFinite, load > 0 {
             watts = load
         }
     }

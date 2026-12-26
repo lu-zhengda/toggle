@@ -8,19 +8,36 @@ struct PanelShortcut: Codable, Equatable {
     let key: String
 
     init?(code: UInt16, flags: NSEvent.ModifierFlags, characters: String) {
-        let characters = characters.uppercased()
-        guard characters.count == 1, characters == " " || characters.allSatisfy({ $0.isLetter || $0.isNumber })
-        else { return nil }
-        guard flags.contains(.option) || flags.contains(.control)
-                || flags.contains([.command, .shift]) else { return nil }
         var mask: UInt32 = 0
         if flags.contains(.control) { mask |= UInt32(controlKey) }
         if flags.contains(.option) { mask |= UInt32(optionKey) }
         if flags.contains(.shift) { mask |= UInt32(shiftKey) }
         if flags.contains(.command) { mask |= UInt32(cmdKey) }
+        self.init(code: code, modifiers: mask, key: characters == " " ? "Space" : characters.uppercased())
+    }
+
+    private init?(code: UInt16, modifiers: UInt32, key: String) {
+        let allowed = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        let commandShift = UInt32(cmdKey | shiftKey)
+        guard modifiers & ~allowed == 0,
+              modifiers & UInt32(controlKey | optionKey) != 0 || modifiers & commandShift == commandShift,
+              key == "Space" || (key.count == 1 && key.allSatisfy({ $0.isLetter || $0.isNumber }))
+        else { return nil }
         self.code = UInt32(code)
-        self.modifiers = mask
-        self.key = characters == " " ? "Space" : characters
+        self.modifiers = modifiers
+        self.key = key
+    }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        guard let choice = try PanelShortcut(
+            code: data.decode(UInt16.self, forKey: .code),
+            modifiers: data.decode(UInt32.self, forKey: .modifiers),
+            key: data.decode(String.self, forKey: .key)
+        ) else {
+            throw DecodingError.dataCorruptedError(forKey: .key, in: data, debugDescription: "Invalid shortcut")
+        }
+        self = choice
     }
 
     var title: String {

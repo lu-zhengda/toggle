@@ -2,6 +2,14 @@ import XCTest
 @testable import Toggle
 
 final class PanelModelTests: XCTestCase {
+    func testCountdownDoesNotSkipAMinuteJustAboveTheBoundary() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 0)
+        let deadline = now.addingTimeInterval(60.0005)
+        XCTAssertEqual(KeepAwakeMenu.remainingMinutes(until: deadline, now: now), 2)
+        let delay = try XCTUnwrap(KeepAwakeMenu.nextDisplayChange(until: deadline, now: now))
+        XCTAssertEqual(delay, 0.0005, accuracy: 0.000001)
+    }
+
     func testActionsJoinTheSharedOrderAndCanBeHidden() throws {
         XCTAssertEqual(ToggleSection.actions.title, "Actions")
         XCTAssertEqual(
