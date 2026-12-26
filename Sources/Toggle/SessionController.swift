@@ -8,7 +8,7 @@ extension SystemController {
         let target = !previous
         updateSessionValue(id, target)
         Task {
-            let written = await sessionEffects.write(id, target)
+            let written = await sessionEffects.apply(id, target)
             let observed = await sessionEffects.read(id)
             updateSessionValue(id, observed ?? previous)
             let visible = id == .hideDesktopIcons ? !target : target
@@ -89,24 +89,13 @@ extension SystemController {
         saveSessions()
         var succeeded = true
         if session.shouldRestore {
-            let written = await sessionEffects.write(preference, session.applied)
+            let written = await sessionEffects.apply(preference, session.applied)
             let observed = await sessionEffects.read(preference)
             if let observed { updateSessionValue(preference, observed) }
             succeeded = written && observed == session.applied
             if !succeeded {
                 if id == .presentation { presentationPower = nil }
-                var actual = observed
-                if observed == session.applied {
-                    _ = await sessionEffects.write(preference, original)
-                    actual = await sessionEffects.read(preference)
-                    if let actual { updateSessionValue(preference, actual) }
-                }
-                if actual == original {
-                    removeSession(id)
-                } else {
-                    temporary[id]?.needsRetry = true
-                    saveSessions()
-                }
+                _ = await restore(session, current: observed)
             }
         }
         finishAction(id.actionKey, success: succeeded, successMessage: "\(id.title) timer started.", failureMessage: failure)
@@ -118,10 +107,25 @@ extension SystemController {
         guard let session = temporary[id], beginAction(id.actionKey) else { return }
         let preference = session.setting.preference
         if id == .presentation { presentationPower = nil }
+        let current = session.shouldRestore ? await sessionEffects.read(preference) : nil
+        let restored = await restore(session, current: current)
+        finishAction(
+            id.actionKey, success: restored, successMessage: "\(id.title) timer ended.",
+            failureMessage: "Couldn’t restore \(preference.title)."
+        )
+    }
+
+    private func restore(_ session: TemporarySession, current: Bool?) async -> Bool {
+        let id = session.id
+        let preference = session.setting.preference
         var restored = !session.shouldRestore
-        if session.shouldRestore, let current = await sessionEffects.read(preference) {
+        if session.shouldRestore, let current {
             updateSessionValue(preference, current)
             if current == session.applied {
+                if preference != .darkMode {
+                    temporary[id]?.reloadPending = true
+                    saveSessions()
+                }
                 _ = await sessionEffects.write(preference, session.original)
                 if let actual = await sessionEffects.read(preference) {
                     updateSessionValue(preference, actual)
@@ -131,16 +135,18 @@ extension SystemController {
                 restored = true
             }
         }
+        if restored, temporary[id]?.reloadPending == true {
+            temporary[id]?.applied = session.original
+            saveSessions()
+            restored = await sessionEffects.reloadFinder()
+        }
         if restored {
             removeSession(id)
         } else {
             temporary[id]?.needsRetry = true
             saveSessions()
         }
-        finishAction(
-            id.actionKey, success: restored, successMessage: "\(id.title) timer ended.",
-            failureMessage: "Couldn’t restore \(preference.title)."
-        )
+        return restored
     }
 
     private func removeSession(_ id: ToggleID) {
@@ -175,7 +181,8 @@ extension SystemController {
 
     func reconcileTemporaryChange(key: String) {
         guard let active = temporary.values.first(where: { $0.setting.preference.actionKey == key }),
-              ActionGate.accepts(key, while: busyActions), active.shouldRestore, !active.needsRetry,
+              !busyActions.contains(active.id.actionKey), !busyActions.contains(key),
+              active.shouldRestore, !active.needsRetry,
               sessionValue(active.setting.preference) != active.applied else { return }
         if active.id == .presentation {
             temporary[active.id]?.applied = active.original
@@ -231,10 +238,10 @@ extension SystemController {
         await finishSessions()
     }
 
-    func finishSessions() async {
+    func finishSessions(terminating: Bool = false) async {
         endingSessions = true
         sessionWatch?.cancel()
-        defer { endingSessions = false }
+        defer { endingSessions = terminating }
         while !startingSessions.isEmpty {
             do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
         }

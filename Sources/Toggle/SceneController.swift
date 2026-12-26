@@ -161,33 +161,47 @@ final class SceneController: ObservableObject {
         }
 
         let duration = minutes ?? scene.defaultMinutes
-        let deadline = duration > 0 ? now.addingTimeInterval(TimeInterval(duration * 60)) : nil
-        let session = ActiveSceneSession(
+        let deadline = duration > 0 ? now.addingTimeInterval(TimeInterval(duration) * 60) : nil
+        var session = ActiveSceneSession(
             sceneID: scene.id,
             sceneName: scene.name,
             symbol: scene.symbol,
             tint: scene.tint,
-            entries: entries,
+            entries: [],
             holdKeepAwake: scene.holdsKeepAwake,
             end: deadline
         )
-        active = session
-        saveActiveSession()
-
-        let changed = entries.filter(\.shouldRestore)
         var verified = true
         var wroteFinder = false
-        for entry in changed {
-            let finder = entry.key.isFinderPreference
-            if await effects.write(entry.key, entry.applied, entry.targetID, !finder) {
-                wroteFinder = wroteFinder || finder
-            } else {
-                verified = false
+        for entry in entries {
+            if entry.shouldRestore {
+                /// An earlier write may have waited for consent. Never claim a
+                /// change made by somebody else while we were waiting.
+                guard await effects.read(entry.key, entry.targetID) == entry.original, !ending else {
+                    verified = false
+                    break
+                }
             }
+            session.entries.append(entry)
+            active = session
+            guard entry.shouldRestore else { continue }
+            /// Journal the attempt before crossing the system boundary, but
+            /// never include a later write that we might not reach.
+            saveActiveSession()
+            let finder = entry.key.isFinderPreference
+            guard await effects.write(entry.key, entry.applied, entry.targetID, !finder) else {
+                verified = false
+                break
+            }
+            wroteFinder = wroteFinder || finder
         }
-        if wroteFinder, !(await effects.reloadFinder()) { verified = false }
-        for entry in changed {
-            if await effects.read(entry.key, entry.targetID) != entry.applied { verified = false }
+        active = session
+        saveActiveSession()
+        if verified, wroteFinder, !(await effects.reloadFinder()) { verified = false }
+        if verified {
+            for entry in entries {
+                if await effects.read(entry.key, entry.targetID) != entry.applied { verified = false }
+            }
         }
 
         if verified && !ending {
@@ -331,27 +345,48 @@ final class SceneController: ObservableObject {
         guard var session = active else { return true }
         powerAssertion = nil
         session.holdKeepAwake = false
-        var wroteFinder = false
         for index in session.entries.indices {
             let entry = session.entries[index]
-            session.entries[index].needsRetry = false
             guard entry.shouldRestore else { continue }
             guard let current = await effects.read(entry.key, entry.targetID) else {
                 session.entries[index].needsRetry = true
                 continue
             }
             if current == entry.applied {
-                let finder = entry.key.isFinderPreference
-                let wrote = await effects.write(entry.key, entry.original, entry.targetID, !finder)
-                wroteFinder = wroteFinder || (finder && wrote)
-                guard await effects.read(entry.key, entry.targetID) == entry.original else {
+                if entry.key.requiresReload {
+                    session.entries[index].reloadPending = true
+                    active = session
+                    saveActiveSession()
+                }
+                _ = await effects.write(entry.key, entry.original, entry.targetID, false)
+                let observed = await effects.read(entry.key, entry.targetID)
+                guard observed == entry.original else {
+                    if observed == entry.applied { session.entries[index].reloadPending = false }
                     session.entries[index].needsRetry = true
                     continue
                 }
             }
             session.entries[index].applied = entry.original
+            session.entries[index].needsRetry = false
+            active = session
+            saveActiveSession()
         }
-        if wroteFinder { _ = await effects.reloadFinder() }
+
+        /// A restored preference and a restarted service are separate
+        /// obligations. Retrying a restart must never repeat a preference write.
+        var finderResult: Bool?
+        for index in session.entries.indices where session.entries[index].reloadPending == true {
+            let key = session.entries[index].key
+            let reloaded: Bool
+            if key.isFinderPreference {
+                if finderResult == nil { finderResult = await effects.reloadFinder() }
+                reloaded = finderResult == true
+            } else {
+                reloaded = await effects.reloadService(key)
+            }
+            session.entries[index].reloadPending = !reloaded
+            session.entries[index].needsRetry = !reloaded || session.entries[index].shouldRestore
+        }
 
         active = session.needsRetry ? session : nil
         saveActiveSession()
@@ -371,7 +406,7 @@ final class SceneController: ObservableObject {
     }
 
     private func editKeys(for scene: ToggleScene? = nil) -> Set<String> {
-        let restoring = active?.entries.filter(\.shouldRestore).map(\.key) ?? []
+        let restoring = active?.entries.filter { $0.shouldRestore || $0.reloadPending == true }.map(\.key) ?? []
         let applying = scene?.systemRules.map(\.key) ?? []
         return Set((restoring + applying).compactMap { ToggleID(rawValue: $0.rawValue)?.actionKey })
     }

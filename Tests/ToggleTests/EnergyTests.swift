@@ -133,6 +133,18 @@ final class EnergyTests: XCTestCase {
 
     // MARK: - Attribution
 
+    func testReusedAgentPIDDoesNotHideCommandOrChargeOlderChildren() {
+        var earlier = snapshot(at: 0, energy: 0)
+        var later = snapshot(at: 2, energy: 2)
+        earlier.samples[130]?.started = 9
+        later.samples[130]?.started = 9
+        let stale = RunningAppInfo(pid: 130, name: "Old", bundleID: nil, regular: true, background: false, started: 7)
+        for entries in [apps, apps + [stale]] {
+            let tally = EnergyAttribution.tally(from: earlier, to: later, apps: entries)
+            XCTAssertEqual(tally.joules[.agent("Claude Code")], 2)
+        }
+    }
+
     func testAgentWorkIsChargedToTheAgentNotItsTerminal() throws {
         let report = EnergyAttribution.report(
             power: desktop(watts: 30), history: [snapshot(at: 0, energy: 0), snapshot(at: 2, energy: 2)],

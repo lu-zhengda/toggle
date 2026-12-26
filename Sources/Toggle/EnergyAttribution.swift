@@ -144,7 +144,11 @@ enum EnergyAttribution {
         apps: [pid_t: RunningAppInfo]
     ) -> EnergyOwner {
         let chain = ancestry(of: pid, in: snapshot)
-        let agent = chain.first { AgentCatalog.agentName(forProcess: $0.name) != nil && apps[$0.pid] == nil }
+        let agent = chain.first { process in
+            guard AgentCatalog.agentName(forProcess: process.name) != nil else { return false }
+            guard let app = apps[process.pid] else { return true }
+            return !names(app, ProcessIdentity(pid: process.pid, started: process.started))
+        }
         if let name = agent.flatMap({ AgentCatalog.agentName(forProcess: $0.name) }) {
             return .agent(name)
         } else if let sample = snapshot.samples[pid] {
@@ -170,7 +174,8 @@ enum EnergyAttribution {
         var current = pid
         while current > 1, chain.count < chainLimit, let sample = snapshot.samples[current] {
             chain.append(sample)
-            guard sample.parent != current else { break }
+            guard sample.parent != current, let parent = snapshot.samples[sample.parent],
+                  parent.started <= sample.started else { break }
             current = sample.parent
         }
         return chain

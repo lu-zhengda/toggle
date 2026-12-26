@@ -4,6 +4,44 @@ import XCTest
 @testable import Toggle
 
 final class ControlsReliabilityTests: XCTestCase {
+    func testLookupFailureCannotConfirmAProcessIsAbsent() {
+        for status: Int32? in [nil, 0, 1, 2, 3] {
+            for timedOut in [true, false] {
+                for error: String? in [nil, "denied"] {
+                    let result = CommandResult(
+                        stdout: "", stderr: "", terminationStatus: status, launchError: error, timedOut: timedOut
+                    )
+                    XCTAssertEqual(SystemPreferences.processAbsent(result), status == 1 && !timedOut && error == nil)
+                }
+            }
+        }
+    }
+
+    func testFailedNightShiftStatusIsNotOff() {
+        XCTAssertNil(NightShift.enabled(status: [0, 0], succeeded: false))
+        XCTAssertNil(NightShift.enabled(status: [1], succeeded: true))
+        XCTAssertEqual(NightShift.enabled(status: [1, 0], succeeded: true), false)
+        XCTAssertEqual(NightShift.enabled(status: [0, 1], succeeded: true), true)
+    }
+
+    func testUnknownAirDropPreferencesCannotBecomeOffSnapshots() {
+        let domain = "Toggle.AirDropTests.\(UUID().uuidString)"
+        let key = "DiscoverableMode" as CFString
+        defer {
+            CFPreferencesSetAppValue(key, nil, domain as CFString)
+            CFPreferencesAppSynchronize(domain as CFString)
+        }
+        XCTAssertEqual(SystemPreferences.readAirDrop(domain: domain), "Off")
+        for mode in SystemController.airDropModes {
+            CFPreferencesSetAppValue(key, mode as CFString, domain as CFString)
+            XCTAssertEqual(SystemPreferences.readAirDrop(domain: domain), mode)
+        }
+        for invalid in ["Unknown" as NSString, NSNumber(value: 0)] as [NSObject] {
+            CFPreferencesSetAppValue(key, invalid, domain as CFString)
+            XCTAssertNil(SystemPreferences.readAirDrop(domain: domain))
+        }
+    }
+
     func testMalformedPreferencesAreNotTreatedAsVerifiedState() throws {
         let domain = "Toggle.Preferences.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))

@@ -73,7 +73,7 @@ final class ToggleDelegate: NSObject, NSApplicationDelegate {
         guard controller.hasPendingSessions || scenes.hasPendingScene else { return .terminateNow }
         Task {
             await restored.value
-            await controller.finishSessions()
+            await controller.finishSessions(terminating: true)
             await scenes.finishForTermination()
             sender.reply(toApplicationShouldTerminate: true)
         }

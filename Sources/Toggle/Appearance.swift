@@ -67,20 +67,24 @@ enum SystemPreferences {
         return SystemParsing.boolPreference(raw, defaultValue: defaultValue)
     }
 
-    static func readString(domain: String?, key: String) -> String? {
-        let appID: CFString = domain.map { $0 as CFString } ?? kCFPreferencesAnyApplication
-        guard let raw = CFPreferencesCopyAppValue(key as CFString, appID) as? String else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    static func readAirDrop(domain: String = "com.apple.sharingd") -> String? {
+        let appID = domain as CFString
+        guard CFPreferencesAppSynchronize(appID) else { return nil }
+        guard let raw = CFPreferencesCopyAppValue("DiscoverableMode" as CFString, appID) else { return "Off" }
+        guard let mode = raw as? String, SystemController.airDropModes.contains(mode) else { return nil }
+        return mode
+    }
+
+    /// Only a completed lookup with no matches proves a restart is unnecessary.
+    static func processAbsent(_ check: CommandResult) -> Bool {
+        check.terminationStatus == 1 && check.launchError == nil && !check.timedOut
     }
 
     /// Restarts a user-owned process only when it is running. Returning `true`
     /// when Finder is closed avoids false failures after `defaults write`.
     static func reloadProcessIfRunning(_ name: String) async -> Bool {
         let check = await Shell.execute("/usr/bin/pgrep", ["-x", name], timeout: 5)
-        guard check.success else { return true }
+        guard check.success else { return processAbsent(check) }
         return await Shell.execute("/usr/bin/killall", [name], timeout: 5).success
     }
 
@@ -93,7 +97,7 @@ enum SystemPreferences {
             ["-u", uid, "-f", "^/usr/libexec/sharingd$"],
             timeout: 5
         )
-        guard check.success else { return true }
+        guard check.success else { return processAbsent(check) }
         return await Shell.execute(
             "/usr/bin/pkill",
             ["-u", uid, "-f", "^/usr/libexec/sharingd$"],

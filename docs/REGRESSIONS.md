@@ -26,3 +26,12 @@ The full `swift test` run includes the following regression families. The commit
 | `2d5c580`, `8b23dae` | Validate versions before packaging, plan exactly one release, preserve the cask target, and enforce the PR format. | `script/test-plan-release.sh`, `script/test-update-cask.sh`, `script/test-check-pull-request.sh`, `build-app.sh` |
 
 The simulated tests cover the decisions around device changes and consent. Actual permission dialogs, private framework availability, and hardware event delivery still depend on macOS. The strict concurrency build and universal bundle check cover compiler and packaging regressions separately.
+
+## Interruption and retry checks
+
+- `SceneTests` enumerates all 45 original/target pairs across the ten settings with readable values. Matching values require zero writes. A changed value that becomes unreadable must remain the sole pending entry until recovery succeeds.
+- At each of the 18 apply and restore writes in the starter scenes, the tests capture the saved record and replay it against a fresh simulated system. A later, unattempted setting and an already restored setting must both survive, even if their new value matches the scene target.
+- If a value changes between snapshot and apply, activation stops and rolls back earlier attempts. Failed Finder, Dock, WindowManager and AirDrop reloads leave retry work. Once the saved value is restored, retrying the reload cannot write that value again. Temporary Finder changes follow the same rule.
+- `RefreshIndependenceTests` checks notifications arriving during edits. `AudioReliabilityTests` moves the default device during a link read. `EnergyTests` checks that a reused process ID cannot hide an agent command or adopt older children.
+
+These checks exercise saved records and simulated failures. They cannot guarantee disk persistence during power loss, or detect a change away and back between two system reads. macOS does not offer an atomic transaction across these settings.

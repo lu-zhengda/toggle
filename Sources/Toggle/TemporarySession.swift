@@ -32,6 +32,7 @@ struct TemporarySession: Codable, Equatable, Sendable {
     var applied: Bool
     var end: Date
     var needsRetry = false
+    var reloadPending: Bool?
 
     var id: ToggleID { setting.id }
     var shouldRestore: Bool { original != applied }
@@ -134,6 +135,13 @@ struct SessionEffects: Sendable {
         PowerAssertion(types: KeepAwakeMode.both.assertionTypes)
     }
 
+    var reloadFinder: @Sendable () async -> Bool = { true }
+
+    func apply(_ id: ToggleID, _ value: Bool) async -> Bool {
+        guard await write(id, value) else { return false }
+        return id == .darkMode ? true : await reloadFinder()
+    }
+
     static let live = SessionEffects(
         read: { id in
             if id == .darkMode { return Appearance.isDark() }
@@ -152,8 +160,10 @@ struct SessionEffects: Sendable {
             let result = await Shell.execute("/usr/bin/defaults", [
                 "write", "com.apple.finder", key, "-bool", raw ? "true" : "false",
             ], timeout: 5)
-            guard result.success else { return false }
-            return await SystemPreferences.reloadProcessIfRunning("Finder")
+            return result.success
+        },
+        reloadFinder: {
+            await SystemPreferences.reloadProcessIfRunning("Finder")
         }
     )
 
