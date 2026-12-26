@@ -9,7 +9,6 @@ enum ScenePanelRoute: Equatable {
 struct SceneStrip: View {
     @ObservedObject var scenes: SceneController
     var isInteractive: Bool
-    var temporaryConflicts: Set<ToggleID>
     var onOpenDrawer: () -> Void
     var onOpenActiveOptions: () -> Void
     var onEditScene: (ToggleScene) -> Void
@@ -159,7 +158,7 @@ struct SceneStrip: View {
         return Button {
             guard isInteractive else { return }
             Task {
-                await scenes.activate(scene, temporaryConflicts: temporaryConflicts)
+                await scenes.activate(scene)
             }
         } label: {
             HStack(spacing: 5) {
@@ -200,11 +199,7 @@ struct SceneStrip: View {
                     Button(ToggleScene.durationOptionTitle(minutes)) {
                         guard isInteractive else { return }
                         Task {
-                            await scenes.activate(
-                                scene,
-                                minutes: minutes,
-                                temporaryConflicts: temporaryConflicts
-                            )
+                            await scenes.activate(scene, minutes: minutes)
                         }
                     }
                 }
@@ -364,7 +359,6 @@ struct ActiveSceneOptionsView: View {
 
 struct SceneDrawerView: View {
     @ObservedObject var scenes: SceneController
-    var temporaryConflicts: Set<ToggleID>
     var onBack: () -> Void
     var onNew: () -> Void
     var onEdit: (ToggleScene) -> Void
@@ -424,7 +418,7 @@ struct SceneDrawerView: View {
             Button {
                 onBack()
                 Task {
-                    await scenes.activate(scene, temporaryConflicts: temporaryConflicts)
+                    await scenes.activate(scene)
                 }
             } label: {
                 HStack(spacing: 10) {
@@ -488,11 +482,7 @@ struct SceneDrawerView: View {
                     Button(ToggleScene.durationOptionTitle(minutes)) {
                         onBack()
                         Task {
-                            await scenes.activate(
-                                scene,
-                                minutes: minutes,
-                                temporaryConflicts: temporaryConflicts
-                            )
+                            await scenes.activate(scene, minutes: minutes)
                         }
                     }
                 }

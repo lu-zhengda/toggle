@@ -10,14 +10,13 @@ final class SystemControllerSmokeTests: XCTestCase {
         }
 
         let controller = SystemController()
-        controller.refresh()
-
-        for _ in 0..<200 where !controller.hasLoadedState {
-            try await Task.sleep(nanoseconds: 25_000_000)
+        let reads = controller.refresh()
+        let completed = expectation(description: "All live probes returned")
+        Task {
+            for read in reads { await read.value }
+            completed.fulfill()
         }
-
-        XCTAssertTrue(controller.hasLoadedState)
-        XCTAssertFalse(controller.isRefreshing)
+        await fulfillment(of: [completed], timeout: 10)
         XCTAssertTrue(controller.busyActions.isEmpty)
     }
 }

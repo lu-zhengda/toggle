@@ -4,26 +4,15 @@ import XCTest
 @testable import Toggle
 
 final class ControlsReliabilityTests: XCTestCase {
-    func testPreferenceValueHandlesModernDefaultsMissingKeyStderr() {
-        let missingKey = CommandResult(
-            stdout: "",
-            stderr: "Error: Could not find key 'CreateDesktop' in domain 'com.apple.finder'.\n",
-            terminationStatus: 1,
-            launchError: nil,
-            timedOut: false
-        )
-        XCTAssertEqual(SessionEffects.preferenceValue(.hideDesktopIcons, from: missingKey), false)
-        XCTAssertEqual(SessionEffects.preferenceValue(.hiddenFiles, from: missingKey), false)
-        XCTAssertEqual(SessionEffects.preferenceValue(.darkMode, from: missingKey), false)
-
-        let legacyMissing = CommandResult(
-            stdout: "",
-            stderr: "The domain/default pair of (com.apple.finder, CreateDesktop) does not exist\n",
-            terminationStatus: 1,
-            launchError: nil,
-            timedOut: false
-        )
-        XCTAssertEqual(SessionEffects.preferenceValue(.hideDesktopIcons, from: legacyMissing), false)
+    func testMalformedPreferencesAreNotTreatedAsVerifiedState() throws {
+        let domain = "Toggle.Preferences.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let key = "CreateDesktop"
+        for value: Any in ["invalid", 2, [false]] {
+            defaults.set(value, forKey: key)
+            XCTAssertNil(SystemPreferences.readBool(domain: domain, key: key, defaultValue: true))
+        }
     }
 
     func testAutomationDeniedErrorClassification() {
@@ -177,7 +166,7 @@ final class ControlsReliabilityTests: XCTestCase {
 
     @MainActor
     func testNewestReadWinsAcrossFullAndTargetedRefreshes() async throws {
-        for (firstFull, secondFull) in [(false, false), (true, false), (false, true)] {
+        for (firstFull, secondFull) in [(false, false), (true, false), (false, true), (true, true)] {
             let controller = SystemController()
             let hold = ProbeHold()
             defer { hold.release() }
@@ -186,15 +175,15 @@ final class ControlsReliabilityTests: XCTestCase {
                 return .micMute(.allUnmuted)
             }]
             let new = [RefreshProbe(key: "micMute") { .micMute(.allMuted) }]
-            if firstFull { controller.refresh(probes: old) } else { controller.refreshTargeted(old) }
-            if secondFull { controller.refresh(probes: new) } else { controller.refreshTargeted(new) }
-            for _ in 0..<100 where !controller.micMuted { try await Task.sleep(nanoseconds: 5_000_000) }
+            let first = firstFull ? controller.refresh(probes: old) : controller.refreshTargeted(old)
+            let second = secondFull ? controller.refresh(probes: new) : controller.refreshTargeted(new)
+            await second[0].value
             XCTAssertTrue(controller.micMuted)
             hold.release()
-            try await Task.sleep(nanoseconds: 80_000_000)
+            await first[0].value
             XCTAssertTrue(controller.micMuted)
-            controller.refreshTargeted([RefreshProbe(key: "micMute") { .micMute(.unavailable) }])
-            for _ in 0..<100 where controller.micMuted { try await Task.sleep(nanoseconds: 5_000_000) }
+            let removed = controller.refreshTargeted([RefreshProbe(key: "micMute") { .micMute(.unavailable) }])
+            await removed[0].value
             XCTAssertFalse(controller.micMuted)
             XCTAssertNil(ToggleActions.isOn(.micMute, controller: controller))
         }
@@ -242,6 +231,30 @@ final class ControlsReliabilityTests: XCTestCase {
         }
         XCTAssertNil(ToggleActions.isOn(.doNotDisturb, controller: controller))
         XCTAssertEqual(ToggleActions.accessibilityValue(.doNotDisturb, controller: controller), "Action")
+    }
+
+    @MainActor
+    func testKeepAwakeRequiresBothAssertionsAndReleasesPartialAcquisition() throws {
+        let domain = "Toggle.PowerTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let controller = SystemController(sessionDefaults: defaults)
+        XCTAssertEqual(controller.keepAwakeMode, .both)
+        var requested: [String] = []
+        var released: [UInt32] = []
+        controller.powerClient = PowerAssertionClient(
+            acquire: { type, _ in
+                requested.append(type)
+                return requested.count == 1 ? 42 : nil
+            },
+            release: { released.append($0) }
+        )
+        controller.setKeepAwake(true, minutes: 30)
+        XCTAssertEqual(requested, KeepAwakeMode.systemSleep.assertionTypes + KeepAwakeMode.displaySleep.assertionTypes)
+        XCTAssertEqual(released, [42])
+        XCTAssertFalse(controller.keepAwake)
+        XCTAssertNil(controller.keepAwakeUntil)
+        XCTAssertTrue(controller.hasFailure(.keepAwake))
     }
 
     @MainActor

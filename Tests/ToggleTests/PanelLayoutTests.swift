@@ -12,16 +12,16 @@ final class PanelLayoutTests: XCTestCase {
         let closed = menu.closeForPick(.keepAwake)
         XCTAssertTrue(closed)
         XCTAssertNil(menu.expandedID)
-        XCTAssertEqual(menu.awaitsBeforeClose, 0)
         XCTAssertFalse(menu.closeForPick(.keepAwake))
-
-        let sample = DropdownTiming.measure()
-        XCTAssertEqual(sample.awaitsBeforeClose, 0)
-        XCTAssertLessThan(sample.expandNanoseconds, 1_000_000)
-        XCTAssertLessThan(sample.pickNanoseconds, 1_000_000)
-        print(
-            "dropdown timing expand=\(sample.expandNanoseconds)ns pick=\(sample.pickNanoseconds)ns awaits=\(sample.awaitsBeforeClose)"
-        )
+        for id in ToggleID.allCases where id.hasDropdown {
+            menu.toggle(id)
+            for other in ToggleID.allCases where other != id {
+                XCTAssertFalse(menu.closeForPick(other))
+                XCTAssertEqual(menu.expandedID, id)
+            }
+            XCTAssertTrue(menu.closeForPick(id))
+            XCTAssertNil(menu.expandedID)
+        }
     }
 
     func testShorterPanelReplacesThePreviousHeight() {
@@ -70,7 +70,6 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertTrue(ActionGate.accepts("darkMode", while: ["bluetooth", "wifi"]))
         XCTAssertTrue(ActionGate.accepts("keepAwake", while: ["audio", "lowPower"]))
         XCTAssertFalse(ActionGate.accepts("darkMode", while: ["darkMode"]))
-        XCTAssertNil(PanelChrome.refreshCaption)
     }
 
     func testListSwitchDisablesForConflictingActions() throws {
@@ -410,5 +409,104 @@ private struct GridLabelHost: View {
         .frame(width: 340, height: 1600, alignment: .top)
         .coordinateSpace(name: PanelFrameSpace.name)
         .reportPanelRoot(to: store)
+    }
+}
+
+/// TextKit measurements used only to verify the rendered labels.
+private extension GridTileLabel {
+    static func gridFont(emphasized: Bool) -> NSFont {
+        let size = NSFont.preferredFont(forTextStyle: .caption2).pointSize
+        return emphasized
+            ? NSFont.systemFont(ofSize: size, weight: .semibold)
+            : NSFont.systemFont(ofSize: size, weight: .regular)
+    }
+
+    static func laidOutLines(
+        _ text: String,
+        font: NSFont,
+        width: CGFloat,
+        lineLimit: Int
+    ) -> [String] {
+        let lines = lineFragments(for: text, font: font, width: width, lineLimit: lineLimit)
+        return lines.map { fragment in
+            fragment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        .filter { !$0.isEmpty }
+    }
+
+    static func lineStarts(for text: String, font: NSFont, width: CGFloat, lineLimit: Int) -> [Int] {
+        lineFragments(for: text, font: font, width: width, lineLimit: lineLimit).map(\.start)
+    }
+
+    static func layoutWidth(near labelFrame: CGRect) -> CGFloat {
+        labelFrame.width - horizontalPadding * 2
+    }
+
+    static func minStackedLineWidth(_ lines: [String], font: NSFont) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let widths = lines.map { line in
+            (line as NSString).size(withAttributes: attributes).width
+        }
+        return ceil((widths.max() ?? 0) + 1)
+    }
+
+    private struct LineFragment {
+        var start: Int
+        var text: String
+    }
+
+    private static func lineFragments(
+        for text: String,
+        font: NSFont,
+        width: CGFloat,
+        lineLimit: Int
+    ) -> [LineFragment] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.hyphenationFactor = 0
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: paragraph,
+        ]
+        let storage = NSTextStorage(string: text, attributes: attributes)
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(
+            size: CGSize(width: width, height: .greatestFiniteMagnitude)
+        )
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = lineLimit
+        container.lineBreakMode = .byWordWrapping
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let glyphRange = layout.glyphRange(for: container)
+        var fragments: [LineFragment] = []
+        layout.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, glyphRange, _ in
+            let characterRange = layout.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            guard characterRange.length > 0 else { return }
+            let piece = (text as NSString).substring(with: characterRange)
+            fragments.append(LineFragment(start: characterRange.location, text: piece))
+        }
+        return fragments
+    }
+
+    static func wrapsOnlyAtSpaces(
+        _ text: String,
+        font: NSFont,
+        width: CGFloat,
+        lineLimit: Int
+    ) -> Bool {
+        let starts = lineStarts(for: text, font: font, width: width, lineLimit: lineLimit)
+        let utf16 = text.utf16
+        for start in starts.dropFirst() {
+            guard start > 0, start <= utf16.count else { return false }
+            let index = utf16.index(utf16.startIndex, offsetBy: start)
+            let prior = utf16.index(before: index)
+            if utf16[prior] != 32 {
+                return false
+            }
+        }
+        return true
     }
 }

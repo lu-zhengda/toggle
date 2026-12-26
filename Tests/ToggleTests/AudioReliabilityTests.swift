@@ -487,6 +487,22 @@ final class AudioReliabilityTests: XCTestCase {
         ))
     }
 
+    func testMicIndicatorRequiresAnActiveListenerEvenAcrossStop() async throws {
+        let audio = SimulatedAudio(channels: [micA: [true, true]])
+        let controller = makeController(audio, defaults: try makeDefaults())
+        controller.refreshInput()
+        try await wait("Unobserved read completed") { controller.micMuted }
+        XCTAssertFalse(controller.micMuteIndicated)
+        let monitor = makeMonitor(audio, controller, retry: 60_000_000_000)
+        monitor.start()
+        try await wait("Observed mute") { controller.micMuteIndicated }
+        monitor.stop()
+        XCTAssertFalse(controller.micMuteIndicated)
+        controller.refreshInput()
+        try await wait("Input loaded") { controller.micMuteAvailable }
+        XCTAssertFalse(controller.micMuteIndicated)
+    }
+
     func testMissedListenerIsRegisteredOnTheNextBindOfTheSameDevice() async throws {
         let audio = SimulatedAudio(channels: [micA: Array(repeating: true, count: 6)])
         audio.failListener(on: 6, times: 1)

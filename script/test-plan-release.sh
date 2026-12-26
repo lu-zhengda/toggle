@@ -15,6 +15,8 @@ printf '#!/usr/bin/env bash\ngrep -Fqx "$3" "%s/released"\n' "$work" > "$work/gh
 chmod +x "$work/gh"
 : > "$work/released"
 git -C "$repo" init -q -b main
+git -C "$repo" config commit.gpgSign false
+git -C "$repo" config tag.gpgSign false
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
 git -C "$repo" tag v1.0.0
 git -C "$repo" tag v1.1.0
@@ -80,6 +82,56 @@ git -C "$repo" checkout -q -b side
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m side
 head=$(git -C "$repo" rev-parse HEAD)
 check "not on main" 1 "" BUMP=patch
+
+# Reject malformed versions before signing or compiling.
+cp "$root/build-app.sh" "$work/"
+for version in 1.2 01.2.3 1.2.3-beta; do
+    status=0
+    TOGGLE_VERSION=$version TOGGLE_CODESIGN_IDENTITY=- "$work/build-app.sh" > "$work/log" 2>&1 || status=$?
+    if [[ $status != 1 ]] || ! grep -q '^error: TOGGLE_VERSION must be MAJOR.MINOR.PATCH' "$work/log"; then
+        echo "FAIL expected a version error for $version" >&2
+        failures=$((failures + 1))
+    fi
+done
+
+# Two valid certificates can have the same common name after renewal.
+# Stop at the compiler boundary without inspecting or signing with a real key.
+touch "$work/Toggle.entitlements"
+# Source the fixture from a script in the same directory so $0 resolves there.
+cat > "$work/check-signing.sh" <<'SH'
+security() {
+    if [[ "$fixture" == empty ]]; then return 0; fi
+    printf '  1) %s "%s extra"\n' "$second" "$DEFAULT_SIGNING_IDENTITY"
+    printf '  2) %s "%s"\n' "$first" "$DEFAULT_SIGNING_IDENTITY"
+    printf '  3) %s "%s"\n' "$second" "$DEFAULT_SIGNING_IDENTITY"
+}
+swift() { echo "selected $SIGNING_IDENTITY"; exit 0; }
+source ./build-app.sh
+SH
+first=1111111111111111111111111111111111111111
+second=2222222222222222222222222222222222222222
+test_signer() {
+    local requested=$1 expected=$2 status=0
+    (
+        cd "$work"
+        unset TOGGLE_CODESIGN_IDENTITY TOGGLE_VERSION
+        if [[ -n "$requested" ]]; then export TOGGLE_CODESIGN_IDENTITY="$requested"; fi
+        fixture=${3:-renewed} first=$first second=$second bash ./check-signing.sh
+    ) > "$work/log" 2>&1 || status=$?
+    if [[ "$expected" == unavailable ]]; then
+        if [[ "$status" == 1 ]] && grep -q '^error: requested signing identity' "$work/log"; then return; fi
+    elif [[ "$status" == 0 ]] && grep -Fxq "selected $expected" "$work/log"; then
+        return
+    fi
+    echo "FAIL signing identity selection for ${requested:-default}" >&2
+    failures=$((failures + 1))
+}
+test_signer "" "$first"
+test_signer "" "-" empty
+test_signer "$second" "$second"
+test_signer "$second" unavailable empty
+test_signer "missing" unavailable
+test_signer "-" "-"
 
 if (( failures > 0 )); then exit 1; fi
 echo "PASS release planning"

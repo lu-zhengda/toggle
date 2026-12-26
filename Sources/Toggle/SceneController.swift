@@ -12,6 +12,7 @@ final class SceneController: ObservableObject {
     @Published private(set) var clock = Date()
     @Published private(set) var feedback: SceneFeedback?
 
+    private let system: SystemController?
     let effects: SceneEffects
     let defaults: UserDefaults
     private let persist: Bool
@@ -34,16 +35,19 @@ final class SceneController: ObservableObject {
     }
 
     init(
+        system: SystemController? = nil,
         effects: SceneEffects = .live,
         defaults: UserDefaults = .standard,
         persist: Bool = true,
         onSystemChange: @escaping @MainActor () -> Void = {}
     ) {
+        self.system = system
         self.effects = effects
         self.defaults = defaults
         self.persist = persist
         self.onSystemChange = onSystemChange
         self.scenes = persist ? Self.loadScenes(from: defaults) : ToggleScene.starters
+        system?.sceneController = self
     }
 
     func startClockObservers() {
@@ -86,7 +90,6 @@ final class SceneController: ObservableObject {
     func activate(
         _ scene: ToggleScene,
         minutes: Int? = nil,
-        temporaryConflicts: Set<ToggleID> = [],
         now: Date = Date()
     ) async {
         guard !ending, !isBusy else { return }
@@ -100,7 +103,7 @@ final class SceneController: ObservableObject {
             return
         }
 
-        if let conflict = conflictingTemporary(for: scene, activeTemporary: temporaryConflicts) {
+        if let conflict = conflictingTemporary(for: scene) {
             let message = conflict == .presentation
                 ? "End Presentation first."
                 : "End \(conflict.title) timer first."
@@ -108,14 +111,15 @@ final class SceneController: ObservableObject {
             return
         }
 
+        let keys = editKeys(for: scene)
+        guard system?.beginSceneEdit(keys) != false else {
+            showFeedback("Setting in use. Try again.", symbol: "timer", isError: true)
+            return
+        }
         isBusy = true
         busyLabel = "Applying…"
         feedback = nil
-        defer {
-            isBusy = false
-            busyLabel = nil
-            scheduleTimer()
-        }
+        defer { finishEdit(keys) }
 
         if active != nil {
             busyLabel = "Restoring…"
@@ -171,70 +175,25 @@ final class SceneController: ObservableObject {
         saveActiveSession()
 
         let changed = entries.filter(\.shouldRestore)
-        let writeOutcome = await applyChanges(changed.map { ($0.key, $0.applied, $0.targetID) })
-
-        var allVerified = writeOutcome.allSucceeded
-        var observedValues: [SceneSettingKey: SceneValue] = [:]
+        var verified = true
+        var wroteFinder = false
         for entry in changed {
-            let observed = await effects.read(entry.key, entry.targetID)
-            if let observed { observedValues[entry.key] = observed }
-            if observed != entry.applied {
-                allVerified = false
-            }
-        }
-
-        onSystemChange()
-
-        if allVerified && !ending {
-            showFeedback("\(scene.name) active.", symbol: scene.symbol)
-            return
-        }
-
-        powerAssertion = nil
-        var rollbackPairs: [(SceneSettingKey, SceneValue, String?)] = []
-        for entry in changed {
-            let observed = observedValues[entry.key]
-            if observed == nil || observed != entry.original {
-                rollbackPairs.append((entry.key, entry.original, entry.targetID))
-            }
-        }
-        _ = await applyChanges(rollbackPairs)
-
-        var remaining = entries
-        var unrecovered = false
-        for index in remaining.indices where remaining[index].shouldRestore {
-            let actual = await effects.read(remaining[index].key, remaining[index].targetID)
-            if actual == remaining[index].original {
-                remaining[index].applied = remaining[index].original
-                remaining[index].needsRetry = false
+            let finder = entry.key.isFinderPreference
+            if await effects.write(entry.key, entry.applied, entry.targetID, !finder) {
+                wroteFinder = wroteFinder || finder
             } else {
-                remaining[index].needsRetry = true
-                unrecovered = true
+                verified = false
             }
         }
+        if wroteFinder, !(await effects.reloadFinder()) { verified = false }
+        for entry in changed {
+            if await effects.read(entry.key, entry.targetID) != entry.applied { verified = false }
+        }
 
-        onSystemChange()
-
-        if unrecovered {
-            var failed = session
-            failed.entries = remaining
-            failed.holdKeepAwake = false
-            active = failed
-            saveActiveSession()
-            showFeedback(
-                "Couldn’t restore \(scene.name).",
-                symbol: "exclamationmark.triangle.fill",
-                isError: true,
-                canRetry: true
-            )
+        if verified && !ending {
+            showFeedback("\(scene.name) active.", symbol: scene.symbol)
         } else {
-            active = nil
-            saveActiveSession()
-            showFeedback(
-                "Couldn’t start \(scene.name).",
-                symbol: "exclamationmark.triangle.fill",
-                isError: true
-            )
+            await restoreActiveInternal(rollback: true)
         }
     }
 
@@ -242,12 +201,18 @@ final class SceneController: ObservableObject {
         guard active != nil, !isBusy else { return }
         isBusy = true
         busyLabel = "Restoring…"
-        defer {
-            isBusy = false
-            busyLabel = nil
-            scheduleTimer()
+        let keys = editKeys()
+        /// Let a manual override finish before deciding which values still belong to us.
+        while system?.beginSceneEdit(keys) == false {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch {
+                isBusy = false
+                busyLabel = nil
+                scheduleTimer()
+                return
+            }
         }
-        _ = await restoreActiveInternal()
+        defer { finishEdit(keys) }
+        await restoreActiveInternal()
     }
 
     func keepChanges() {
@@ -297,11 +262,7 @@ final class SceneController: ObservableObject {
         while isBusy {
             do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
         }
-        if active != nil {
-            isBusy = true
-            _ = await restoreActiveInternal()
-            isBusy = false
-        }
+        await restoreActive()
     }
 
     func dismissFeedback() {
@@ -362,105 +323,72 @@ final class SceneController: ObservableObject {
 
     // MARK: - Private helpers
 
-    private func restoreActiveInternal() async -> Bool {
+    /// Rollback, expiry and recovery share the same ownership check. An earlier
+    /// write can suspend for a permission prompt, so read each setting just
+    /// before restoring it. An unreadable setting stays on the retry list.
+    @discardableResult
+    private func restoreActiveInternal(rollback: Bool = false) async -> Bool {
         guard var session = active else { return true }
         powerAssertion = nil
         session.holdKeepAwake = false
-
-        var toWrite: [(Int, SceneSettingKey, SceneValue, String?)] = []
-        var anyFailed = false
-
+        var wroteFinder = false
         for index in session.entries.indices {
             let entry = session.entries[index]
-            guard entry.shouldRestore else {
-                session.entries[index].needsRetry = false
-                continue
-            }
+            session.entries[index].needsRetry = false
+            guard entry.shouldRestore else { continue }
             guard let current = await effects.read(entry.key, entry.targetID) else {
                 session.entries[index].needsRetry = true
-                anyFailed = true
                 continue
             }
             if current == entry.applied {
-                toWrite.append((index, entry.key, entry.original, entry.targetID))
-            } else {
-                session.entries[index].applied = entry.original
-                session.entries[index].needsRetry = false
-            }
-        }
-
-        if !toWrite.isEmpty {
-            _ = await applyChanges(toWrite.map { ($0.1, $0.2, $0.3) })
-            for (index, key, original, targetID) in toWrite {
-                let actual = await effects.read(key, targetID)
-                if actual == original {
-                    session.entries[index].applied = original
-                    session.entries[index].needsRetry = false
-                } else {
+                let finder = entry.key.isFinderPreference
+                let wrote = await effects.write(entry.key, entry.original, entry.targetID, !finder)
+                wroteFinder = wroteFinder || (finder && wrote)
+                guard await effects.read(entry.key, entry.targetID) == entry.original else {
                     session.entries[index].needsRetry = true
-                    anyFailed = true
+                    continue
                 }
             }
+            session.entries[index].applied = entry.original
         }
+        if wroteFinder { _ = await effects.reloadFinder() }
 
-        onSystemChange()
-
-        if anyFailed {
-            active = session
-            saveActiveSession()
+        active = session.needsRetry ? session : nil
+        saveActiveSession()
+        if session.needsRetry {
             showFeedback(
                 "Couldn’t restore \(session.sceneName).",
                 symbol: "exclamationmark.triangle.fill",
                 isError: true,
                 canRetry: true
             )
-            return false
+        } else if rollback {
+            showFeedback("Couldn’t start \(session.sceneName).", symbol: "exclamationmark.triangle.fill", isError: true)
+        } else {
+            showFeedback("Restored \(session.sceneName).", symbol: "arrow.uturn.backward.circle.fill")
         }
-
-        active = nil
-        saveActiveSession()
-        showFeedback("Restored \(session.sceneName).", symbol: "arrow.uturn.backward.circle.fill")
-        return true
+        return !session.needsRetry
     }
 
-    private struct WriteBatchOutcome {
-        var allSucceeded: Bool
+    private func editKeys(for scene: ToggleScene? = nil) -> Set<String> {
+        let restoring = active?.entries.filter(\.shouldRestore).map(\.key) ?? []
+        let applying = scene?.systemRules.map(\.key) ?? []
+        return Set((restoring + applying).compactMap { ToggleID(rawValue: $0.rawValue)?.actionKey })
     }
 
-    private func applyChanges(_ changes: [(SceneSettingKey, SceneValue, String?)]) async -> WriteBatchOutcome {
-        guard !changes.isEmpty else { return WriteBatchOutcome(allSucceeded: true) }
-        var allSucceeded = true
-        var wroteFinder = false
-
-        for (key, value, targetID) in changes {
-            if key.isFinderPreference {
-                let wrote = await effects.write(key, value, targetID, false)
-                if wrote {
-                    wroteFinder = true
-                } else {
-                    allSucceeded = false
-                }
-            } else {
-                let wrote = await effects.write(key, value, targetID, true)
-                if !wrote { allSucceeded = false }
-            }
-        }
-
-        if wroteFinder {
-            let reloaded = await effects.reloadFinder()
-            if !reloaded { allSucceeded = false }
-        }
-        return WriteBatchOutcome(allSucceeded: allSucceeded)
+    private func finishEdit(_ keys: Set<String>) {
+        system?.endSceneEdit(keys)
+        isBusy = false
+        busyLabel = nil
+        scheduleTimer()
+        onSystemChange()
     }
 
-    private func conflictingTemporary(
-        for scene: ToggleScene,
-        activeTemporary: Set<ToggleID>
-    ) -> ToggleID? {
-        guard !activeTemporary.isEmpty else { return nil }
+    private func conflictingTemporary(for scene: ToggleScene) -> ToggleID? {
+        guard let system else { return nil }
         for rule in scene.systemRules {
-            for candidate in rule.key.conflictingTemporaryIDs where activeTemporary.contains(candidate) {
-                return candidate
+            for id in rule.key.conflictingTemporaryIDs where system.temporary[id] != nil {
+                return id
             }
         }
         return nil

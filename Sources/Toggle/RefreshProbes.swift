@@ -15,49 +15,32 @@ enum ProbeTiming {
         of worker: Task<T, Never>,
         timeoutNanoseconds: UInt64
     ) async -> Outcome<T> {
-        let signal = ProbeSignal<T>()
-        Task {
-            let value = await worker.value
-            await signal.finish(value)
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: timeoutNanoseconds)
-            await signal.timeout()
-        }
-        return await withCheckedContinuation { continuation in
-            Task { await signal.store(continuation) }
+        await withCheckedContinuation { continuation in
+            let signal = ProbeSignal<T>(continuation)
+            let timer = Task {
+                do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
+                await signal.resolve(.timedOut)
+            }
+            Task {
+                let value = await worker.value
+                await signal.resolve(.value(value))
+                timer.cancel()
+            }
         }
     }
 }
 
+/// Install the continuation before starting either contender. Only the
+/// first completion can take it, even if the worker finishes after timeout.
 private actor ProbeSignal<T: Sendable> {
-    private var value: T?
-    private var didTimeout = false
     private var continuation: CheckedContinuation<ProbeTiming.Outcome<T>, Never>?
 
-    func store(_ continuation: CheckedContinuation<ProbeTiming.Outcome<T>, Never>) {
-        if let value {
-            continuation.resume(returning: .value(value))
-            return
-        }
-        if didTimeout {
-            continuation.resume(returning: .timedOut)
-            return
-        }
+    init(_ continuation: CheckedContinuation<ProbeTiming.Outcome<T>, Never>) {
         self.continuation = continuation
     }
 
-    func finish(_ value: T) {
-        guard continuation != nil || self.value == nil else { return }
-        self.value = value
-        continuation?.resume(returning: .value(value))
-        continuation = nil
-    }
-
-    func timeout() {
-        guard value == nil else { return }
-        didTimeout = true
-        continuation?.resume(returning: .timedOut)
+    func resolve(_ outcome: ProbeTiming.Outcome<T>) {
+        continuation?.resume(returning: outcome)
         continuation = nil
     }
 }

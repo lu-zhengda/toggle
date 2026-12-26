@@ -80,8 +80,7 @@ enum KeepAwakeMenu {
         let seconds = until.timeIntervalSince(now)
         guard seconds > 0 else { return nil }
         let partial = seconds.truncatingRemainder(dividingBy: 60)
-        if partial < 0.001 { return min(60, seconds) }
-        return partial
+        return partial == 0 ? 60 : partial
     }
 }
 

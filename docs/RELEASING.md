@@ -140,3 +140,5 @@ Re-running a workflow uses the original event payload. Removing a label after th
 `script/release.sh` can exercise signing on a Mac. Set `RELEASE_VERSION` and `TOGGLE_CODESIGN_IDENTITY`, plus either `NOTARY_PROFILE` or `ASC_KEY_PATH`, `ASC_KEY_ID`, and `ASC_ISSUER_ID`. It writes `dist/Toggle-<version>.dmg`, `dist/Toggle.zip`, and `dist/checksums.txt`. Do not upload these files. Publishing goes through the workflow.
 
 `./build-app.sh` alone still produces `build/Toggle.app` for development. Without `TOGGLE_VERSION` it stamps the fallback version. Without the Developer ID identity it ad-hoc signs, which is what CI does.
+
+After a certificate renewal, several valid identities may share a name. The development build uses the first exact match in keychain order. To select one certificate for both the app and disk image, set `TOGGLE_CODESIGN_IDENTITY` to its 40-character fingerprint from `security find-identity -v -p codesigning`. An explicit identity must be available. The publishing workflow still requires exactly one valid identity.

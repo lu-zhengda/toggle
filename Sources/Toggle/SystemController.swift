@@ -68,7 +68,7 @@ final class SystemController: ObservableObject {
     @Published var muteState = AudioMuteState.allUnmuted
     @Published var micMuteState = AudioMuteState.allUnmuted
     /// False while a change to the input's mute could go unnoticed.
-    @Published var micMuteObserved = true { didSet { micMuteConfirmed = false } }
+    @Published var micMuteObserved = false { didSet { micMuteConfirmed = false } }
     /// Whether the input was read after its listeners were last reported complete.
     @Published private var micMuteConfirmed = false
     @Published var nightShift = false
@@ -94,12 +94,12 @@ final class SystemController: ObservableObject {
     @Published var launchAtLogin = false
     @Published var keepAwakeMode: KeepAwakeMode {
         didSet {
-            UserDefaults.standard.set(keepAwakeMode.rawValue, forKey: Self.keepAwakeModeKey)
+            sessionDefaults.set(keepAwakeMode.rawValue, forKey: Self.keepAwakeModeKey)
             if keepAwake, oldValue != keepAwakeMode { reconfigureKeepAwake() }
         }
     }
     @Published var defaultKeepAwakeMinutes: Int {
-        didSet { UserDefaults.standard.set(defaultKeepAwakeMinutes, forKey: Self.defaultKeepAwakeMinutesKey) }
+        didSet { sessionDefaults.set(defaultKeepAwakeMinutes, forKey: Self.defaultKeepAwakeMinutesKey) }
     }
     @Published var isCheckingForUpdates = false
     @Published var updateStatus: String?
@@ -109,8 +109,6 @@ final class SystemController: ObservableObject {
 
     // MARK: - Operation health
 
-    @Published private(set) var isRefreshing = false
-    @Published private(set) var hasLoadedState = false
     @Published private(set) var feedback: ActionFeedback?
     @Published private(set) var failures: [ActionFeedback] = []
     @Published private(set) var busyActions: Set<String> = []
@@ -129,6 +127,7 @@ final class SystemController: ObservableObject {
         return alert.runModal()
     }
     var sessionWatch: Task<Void, Never>?
+    weak var sceneController: SceneController?
     var startingSessions = Set<ToggleID>()
     var hasPendingSessions: Bool { !temporary.isEmpty || !startingSessions.isEmpty }
     var presentationPower: PowerAssertion?
@@ -166,11 +165,11 @@ final class SystemController: ObservableObject {
     let nightShiftAvailable = NightShift.isAvailable
     var bluetoothAvailable = BluetoothPower.isAvailable
 
-    private var assertionIDs: [IOPMAssertionID] = []
+    var powerClient = PowerAssertionClient.live
+    private var keepAwakePower: PowerAssertion?
     private var keepAwakeTimer: DispatchWorkItem?
     private var keepAwakeWatch: Task<Void, Never>?
     private var refreshGeneration = 0
-    private var unsettledProbes = 0
     private var probeEpoch = ProbeEpoch()
     private var settingsRefresh = SettingsRefresh()
     private var feedbackTask: Task<Void, Never>?
@@ -208,59 +207,38 @@ final class SystemController: ObservableObject {
         self.sessionDefaults = sessionDefaults
         self.energy = energy ?? EnergyMonitor()
         airPodsPreferredID = UserDefaults.standard.string(forKey: Self.preferredAirPodsIDKey)
-        let storedMode = UserDefaults.standard.string(forKey: Self.keepAwakeModeKey)
+        let storedMode = sessionDefaults.string(forKey: Self.keepAwakeModeKey)
         keepAwakeMode = storedMode.flatMap(KeepAwakeMode.init(rawValue:)) ?? .both
-        defaultKeepAwakeMinutes = UserDefaults.standard.integer(forKey: Self.defaultKeepAwakeMinutesKey)
+        defaultKeepAwakeMinutes = KeepAwakeDuration.normalized(sessionDefaults.integer(forKey: Self.defaultKeepAwakeMinutesKey))
         refreshSettings()
     }
 
-    /// Re-read each toggle on its own. A probe that does not return in time is left
-    /// at the last known value and applied later if it still belongs to this refresh.
-    func refresh() {
-        refresh(probes: liveProbes())
+    /// Each read publishes independently. The panel never waits for all of
+    /// them, and a hung system service must not retain the controller.
+    @discardableResult
+    func refresh(probes: [RefreshProbe]? = nil) -> [Task<Void, Never>] {
+        refreshGeneration += 1
+        return startReads(probes ?? liveProbes(), generation: refreshGeneration)
     }
 
-    func refresh(
-        probes: [RefreshProbe],
-        timeoutNanoseconds: UInt64 = ProbeTiming.budgetNanoseconds
-    ) {
-        refreshGeneration += 1
-        let generation = refreshGeneration
-        unsettledProbes = probes.count
-        isRefreshing = false
-        if probes.isEmpty {
-            hasLoadedState = true
-            return
-        }
-        for probe in probes {
+    /// A notification supersedes reads of the same key only.
+    @discardableResult
+    func refreshTargeted(_ probes: [RefreshProbe]) -> [Task<Void, Never>] {
+        startReads(probes, generation: nil)
+    }
+
+    private func startReads(_ probes: [RefreshProbe], generation: Int?) -> [Task<Void, Never>] {
+        probes.map { probe in
             let key = probe.key
             let epoch = probeEpoch.beginRead(key)
             let read = probe.read
-            watch(generation: generation, key: key, epoch: epoch, timeoutNanoseconds: timeoutNanoseconds, read: read)
-        }
-    }
-
-    private func watch(
-        generation: Int,
-        key: String,
-        epoch: Int,
-        timeoutNanoseconds: UInt64,
-        read: @escaping @Sendable () -> RefreshFinding
-    ) {
-        let worker = Task.detached {
-            await Self.blocking(read)
-        }
-        Task { @MainActor [weak self] in
-            let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
-            guard let self else { return }
-            switch outcome {
-            case .value(let finding):
-                self.publish(finding, generation: generation, key: key, epoch: epoch)
-                self.settle(generation)
-            case .timedOut:
-                self.settle(generation)
-                let finding = await worker.value
-                self.publish(finding, generation: generation, key: key, epoch: epoch)
+            return Task { @MainActor [weak self] in
+                let finding = await Self.offMain(read)
+                guard let self, generation == nil || generation == self.refreshGeneration,
+                      self.probeEpoch.accepts(key: key, captured: epoch) else { return }
+                if case .unreadable = finding { return }
+                self.apply(finding)
+                self.reconcileTemporaryChange(key: key)
             }
         }
     }
@@ -281,7 +259,7 @@ final class SystemController: ObservableObject {
         let snapshot = probeEpoch
         /// Read device availability and state together, under one timeout.
         let worker = Task.detached {
-            await Self.blocking { required.map { $0.read() } }
+            await Self.offMain { required.map { $0.read() } }
         }
         let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
         guard ActionGate.accepts(key, while: busyActions),
@@ -297,20 +275,6 @@ final class SystemController: ObservableObject {
         return .current
     }
 
-    private func publish(_ finding: RefreshFinding, generation: Int, key: String, epoch: Int) {
-        guard generation == refreshGeneration else { return }
-        guard probeEpoch.accepts(key: key, captured: epoch) else { return }
-        if case .unreadable = finding { return }
-        apply(finding)
-        reconcileTemporaryChange(key: key)
-    }
-
-    private func settle(_ generation: Int) {
-        guard generation == refreshGeneration else { return }
-        unsettledProbes = max(0, unsettledProbes - 1)
-        if unsettledProbes == 0 { hasLoadedState = true }
-    }
-
     func startMonitoring() {
         guard monitor == nil else { return }
         let monitor = SystemMonitor(handlers: SystemMonitor.Handlers(
@@ -323,7 +287,7 @@ final class SystemController: ObservableObject {
             onLowPower: { [weak self] in
                 self?.refreshTargeted([
                     RefreshProbe(key: "lowPower") {
-                        .lowPower(enabled: Self.readLowPowerMode(), available: Self.lowPowerModeSupported())
+                        .lowPower(enabled: Self.readLowPowerMode(), available: LowPowerMode.isSupported())
                     },
                 ])
             },
@@ -361,29 +325,11 @@ final class SystemController: ObservableObject {
         ))
         self.monitor = monitor
         monitor.start()
-        refreshInput()
     }
 
     func stopMonitoring() {
         monitor?.stop()
         monitor = nil
-    }
-
-    /// Re-reads targeted probes in response to live OS notifications without
-    /// cancelling an in-flight full refresh.
-    func refreshTargeted(_ probes: [RefreshProbe]) {
-        for probe in probes {
-            let key = probe.key
-            let epoch = probeEpoch.beginRead(key)
-            let read = probe.read
-            Task { @MainActor [weak self] in
-                let finding = await Self.blocking(read)
-                guard let self, self.probeEpoch.accepts(key: key, captured: epoch) else { return }
-                if case .unreadable = finding { return }
-                self.apply(finding)
-                self.reconcileTemporaryChange(key: key)
-            }
-        }
     }
 
     func refreshOutput() { refreshTargeted(Self.outputProbes(outputAudio)) }
@@ -402,9 +348,9 @@ final class SystemController: ObservableObject {
             RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) },
             RefreshProbe(key: "desktopIcons") { SessionEffects.probe(.hideDesktopIcons) },
             RefreshProbe(key: "hiddenFiles") { SessionEffects.probe(.hiddenFiles) },
-            RefreshProbe(key: "fileExtensions") { .fileExtensions(readFileExtensions()) },
-            RefreshProbe(key: "dock") { .dockAutohide(readDockAutohide()) },
-            RefreshProbe(key: "stageManager") { .stageManager(readStageManager()) },
+            RefreshProbe(key: "fileExtensions") { readFileExtensions().map(RefreshFinding.fileExtensions) ?? .unreadable },
+            RefreshProbe(key: "dock") { readDockAutohide().map(RefreshFinding.dockAutohide) ?? .unreadable },
+            RefreshProbe(key: "stageManager") { readStageManager().map(RefreshFinding.stageManager) ?? .unreadable },
             RefreshProbe(key: "nightShift") { .nightShift(NightShift.isEnabled()) },
             RefreshProbe(key: "trueTone") { .trueTone(enabled: TrueTone.isEnabled(), available: TrueTone.isAvailable) },
             RefreshProbe(key: "wifi") {
@@ -417,7 +363,7 @@ final class SystemController: ObservableObject {
             },
             RefreshProbe(key: "airDrop") { .airDrop(readAirDrop()) },
             RefreshProbe(key: "lowPower") {
-                .lowPower(enabled: readLowPowerMode(), available: lowPowerModeSupported())
+                .lowPower(enabled: readLowPowerMode(), available: LowPowerMode.isSupported())
             },
             RefreshProbe(key: "doNotDisturb") { .focus(FocusMode.currentState()) },
             RefreshProbe(key: "accessibility") { .accessibility(AXIsProcessTrusted()) },
@@ -525,7 +471,7 @@ final class SystemController: ObservableObject {
         let generation = settingsRefresh.begin()
         Task { @MainActor [weak self] in
             await Task.yield()
-            let snapshot = await Self.blocking { Self.readSettingsSnapshot() }
+            let snapshot = await Self.offMain { Self.readSettingsSnapshot() }
             guard let self, self.settingsRefresh.accepts(generation) else { return }
             self.applySettings(snapshot)
         }
@@ -660,12 +606,10 @@ final class SystemController: ObservableObject {
 
     nonisolated private struct GitHubRelease: Decodable {
         let tagName: String
-        let name: String?
         let htmlURL: URL
 
         enum CodingKeys: String, CodingKey {
             case tagName = "tag_name"
-            case name
             case htmlURL = "html_url"
         }
 
@@ -689,7 +633,7 @@ final class SystemController: ObservableObject {
 
     /// Blocking system calls run on a dispatch thread. A cooperative task that
     /// blocks would stall later awaits, including subprocess reads in tests.
-    nonisolated private static func blocking<Value: Sendable>(
+    nonisolated private static func offMain<Value: Sendable>(
         _ operation: @escaping @Sendable () -> Value
     ) async -> Value {
         await withCheckedContinuation { continuation in
@@ -699,18 +643,26 @@ final class SystemController: ObservableObject {
         }
     }
 
-    nonisolated private static func offMain<Value: Sendable>(
-        _ operation: @escaping @Sendable () -> Value
-    ) async -> Value {
-        await blocking(operation)
-    }
-
     func canPerform(_ id: ToggleID) -> Bool {
         toggleAvailability.isEnabled(id) && ActionGate.accepts(id.actionKey, while: busyActions)
     }
 
     func isBusy(_ id: ToggleID) -> Bool {
         busyActions.contains { ToggleID.control(for: $0) == id }
+    }
+
+    /// Acquire the entire set together. Several keys in one scene may
+    /// themselves share a service (for example, two Finder preferences).
+    func beginSceneEdit(_ keys: Set<String>) -> Bool {
+        guard keys.allSatisfy({ ActionGate.accepts($0, while: busyActions) }) else { return false }
+        keys.forEach { retireProbes(for: $0) }
+        busyActions.formUnion(keys)
+        return true
+    }
+
+    func endSceneEdit(_ keys: Set<String>) {
+        keys.forEach { retireProbes(for: $0) }
+        busyActions.subtract(keys)
     }
 
     func beginAction(_ key: String) -> Bool {
@@ -754,7 +706,7 @@ final class SystemController: ObservableObject {
         target: Bool,
         apply: @escaping @MainActor (Bool) -> Void,
         operation: @escaping @Sendable () async -> Bool,
-        read: @escaping @Sendable () -> Bool
+        read: @escaping @Sendable () -> Bool?
     ) {
         guard beginAction(key) else { return }
         apply(target)
@@ -763,11 +715,11 @@ final class SystemController: ObservableObject {
             let operationSucceeded = await operation()
             let actual = await Self.offMain(read)
             guard let self else { return }
-            apply(actual)
+            apply(actual ?? !target)
             self.finishAction(
                 key,
                 success: operationSucceeded && actual == target,
-                successMessage: "\(title) is \(actual ? "on" : "off").",
+                successMessage: "\(title) is \(target ? "on" : "off").",
                 failureMessage: "Couldn’t change \(title)."
             )
         }
@@ -858,8 +810,7 @@ final class SystemController: ObservableObject {
     ) {
         keepAwakeTimer?.cancel()
         keepAwakeTimer = nil
-        for id in assertionIDs { IOPMAssertionRelease(id) }
-        assertionIDs = []
+        keepAwakePower = nil
         keepAwakeUntil = nil
         keepAwake = false
         if !preserveChoice {
@@ -870,20 +821,16 @@ final class SystemController: ObservableObject {
             return
         }
 
-        for type in keepAwakeMode.assertionTypes {
-            var assertionID: IOPMAssertionID = 0
-            let result = IOPMAssertionCreateWithName(
-                type as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Toggle: Keep Awake (\(keepAwakeMode.commandEquivalent))" as CFString,
-                &assertionID
-            )
-            if result == kIOReturnSuccess { assertionIDs.append(assertionID) }
-        }
-        guard !assertionIDs.isEmpty else {
+        guard let power = PowerAssertion(
+            types: keepAwakeMode.assertionTypes,
+            reason: "Toggle: Keep Awake (\(keepAwakeMode.commandEquivalent))",
+            client: powerClient
+        ) else {
+            keepAwakeChosenMinutes = nil
             watchKeepAwakeClock()
             return
         }
+        keepAwakePower = power
         keepAwake = true
         if !preserveChoice {
             keepAwakeChosenMinutes = chosenMinutes
@@ -1362,7 +1309,7 @@ final class SystemController: ObservableObject {
         )
     }
 
-    nonisolated private static func readFileExtensions() -> Bool {
+    nonisolated private static func readFileExtensions() -> Bool? {
         SystemPreferences.readBool(domain: nil, key: "AppleShowAllExtensions")
     }
 
@@ -1387,7 +1334,7 @@ final class SystemController: ObservableObject {
         )
     }
 
-    nonisolated private static func readDockAutohide() -> Bool {
+    nonisolated private static func readDockAutohide() -> Bool? {
         SystemPreferences.readBool(domain: "com.apple.dock", key: "autohide")
     }
 
@@ -1412,7 +1359,7 @@ final class SystemController: ObservableObject {
         )
     }
 
-    nonisolated private static func readStageManager() -> Bool {
+    nonisolated private static func readStageManager() -> Bool? {
         SystemPreferences.readBool(domain: "com.apple.WindowManager", key: "GloballyEnabled")
     }
 
@@ -1472,16 +1419,6 @@ final class SystemController: ObservableObject {
 
     nonisolated private static func readLowPowerMode() -> Bool {
         ProcessInfo.processInfo.isLowPowerModeEnabled
-    }
-
-    /// `pmset -g` can omit `lowpowermode` even when supported; fall back to `pmset -g custom`.
-    nonisolated private static func lowPowerModeSupported() -> Bool {
-        if SystemParsing.lowPowerModeValue(in: Shell.run("/usr/bin/pmset", ["-g"])) != nil {
-            return true
-        }
-        return SystemParsing.lowPowerModeValue(
-            in: Shell.run("/usr/bin/pmset", ["-g", "custom"])
-        ) != nil
     }
 
     // MARK: - Audio output

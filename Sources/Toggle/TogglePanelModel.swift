@@ -24,7 +24,7 @@ final class TogglePanelModel: ObservableObject {
     }
 
     func hover(_ target: PanelHoverTarget) {
-        hovered = target
+        if hovered != target { hovered = target }
     }
 
     func notePointerLocation(_ location: CGPoint) {
@@ -37,7 +37,7 @@ final class TogglePanelModel: ObservableObject {
     func pointerMoved(over target: PanelHoverTarget, at location: CGPoint) {
         notePointerLocation(location)
         guard hoverArmed else { return }
-        hovered = target
+        hover(target)
     }
 
     func pointerEnded(_ target: PanelHoverTarget) {
@@ -52,7 +52,7 @@ final class TogglePanelModel: ObservableObject {
     func notePanelOccluded() { suspendHover() }
 
     private func suspendHover() {
-        hovered = nil
+        if hovered != nil { hovered = nil }
         hoverArmed = false
         lastPointerLocation = nil
     }

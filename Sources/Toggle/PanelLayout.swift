@@ -1,10 +1,8 @@
-import AppKit
 import CoreGraphics
 import Foundation
 
 struct DropdownInteraction: Equatable {
     var expandedID: ToggleID?
-    private(set) var awaitsBeforeClose = 0
 
     mutating func toggle(_ id: ToggleID) {
         expandedID = expandedID == id ? nil : id
@@ -15,34 +13,6 @@ struct DropdownInteraction: Equatable {
         guard expandedID == id else { return false }
         expandedID = nil
         return true
-    }
-}
-
-enum DropdownTiming {
-    struct Sample: Equatable {
-        var expandNanoseconds: UInt64
-        var pickNanoseconds: UInt64
-        var awaitsBeforeClose: Int
-    }
-
-    static func measure(iterations: Int = 50) -> Sample {
-        var expandTotal: UInt64 = 0
-        var pickTotal: UInt64 = 0
-        let count = max(iterations, 1)
-        for _ in 0..<count {
-            var menu = DropdownInteraction()
-            let expandStart = DispatchTime.now().uptimeNanoseconds
-            menu.toggle(.keepAwake)
-            expandTotal += DispatchTime.now().uptimeNanoseconds &- expandStart
-            let pickStart = DispatchTime.now().uptimeNanoseconds
-            _ = menu.closeForPick(.keepAwake)
-            pickTotal += DispatchTime.now().uptimeNanoseconds &- pickStart
-        }
-        return Sample(
-            expandNanoseconds: expandTotal / UInt64(count),
-            pickNanoseconds: pickTotal / UInt64(count),
-            awaitsBeforeClose: 0
-        )
     }
 }
 
@@ -118,7 +88,6 @@ enum RowSwitch {
 }
 
 enum PanelChrome {
-    static let refreshCaption: String? = nil
     static let identifier = "toggle-panel"
 }
 
@@ -187,112 +156,6 @@ enum GridTileLabel {
 
     static func display(_ title: String) -> String {
         title.replacingOccurrences(of: "-", with: nonBreakingHyphen)
-    }
-
-    static func textWidth(panelWidth: CGFloat = defaultPanelWidth) -> CGFloat {
-        let gridWidth = panelWidth - panelContentPadding * 2 - cardHorizontalPadding * 2
-        let cellWidth = (gridWidth - columnSpacing * CGFloat(columns - 1)) / CGFloat(columns)
-        return cellWidth
-    }
-
-    static func textWidth(in cellWidth: CGFloat) -> CGFloat {
-        cellWidth
-    }
-
-    static func gridFont(emphasized: Bool) -> NSFont {
-        let size = NSFont.preferredFont(forTextStyle: .caption2).pointSize
-        return emphasized
-            ? NSFont.systemFont(ofSize: size, weight: .semibold)
-            : NSFont.systemFont(ofSize: size, weight: .regular)
-    }
-
-    static func laidOutLines(
-        _ text: String,
-        font: NSFont,
-        width: CGFloat,
-        lineLimit: Int
-    ) -> [String] {
-        let lines = lineFragments(for: text, font: font, width: width, lineLimit: lineLimit)
-        return lines.map { fragment in
-            fragment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        .filter { !$0.isEmpty }
-    }
-
-    static func lineStarts(for text: String, font: NSFont, width: CGFloat, lineLimit: Int) -> [Int] {
-        lineFragments(for: text, font: font, width: width, lineLimit: lineLimit).map(\.start)
-    }
-
-    static func layoutWidth(near labelFrame: CGRect) -> CGFloat {
-        labelFrame.width - horizontalPadding * 2
-    }
-
-    static func minStackedLineWidth(_ lines: [String], font: NSFont) -> CGFloat {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font]
-        let widths = lines.map { line in
-            (line as NSString).size(withAttributes: attributes).width
-        }
-        return ceil((widths.max() ?? 0) + 1)
-    }
-
-    private struct LineFragment {
-        var start: Int
-        var text: String
-    }
-
-    private static func lineFragments(
-        for text: String,
-        font: NSFont,
-        width: CGFloat,
-        lineLimit: Int
-    ) -> [LineFragment] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byWordWrapping
-        paragraph.hyphenationFactor = 0
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .paragraphStyle: paragraph,
-        ]
-        let storage = NSTextStorage(string: text, attributes: attributes)
-        let layout = NSLayoutManager()
-        storage.addLayoutManager(layout)
-        let container = NSTextContainer(
-            size: CGSize(width: width, height: .greatestFiniteMagnitude)
-        )
-        container.lineFragmentPadding = 0
-        container.maximumNumberOfLines = lineLimit
-        container.lineBreakMode = .byWordWrapping
-        layout.addTextContainer(container)
-        layout.ensureLayout(for: container)
-        let glyphRange = layout.glyphRange(for: container)
-        var fragments: [LineFragment] = []
-        layout.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, glyphRange, _ in
-            let characterRange = layout.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-            guard characterRange.length > 0 else { return }
-            let piece = (text as NSString).substring(with: characterRange)
-            fragments.append(LineFragment(start: characterRange.location, text: piece))
-        }
-        return fragments
-    }
-
-    static func wrapsOnlyAtSpaces(
-        _ text: String,
-        font: NSFont,
-        width: CGFloat,
-        lineLimit: Int
-    ) -> Bool {
-        let starts = lineStarts(for: text, font: font, width: width, lineLimit: lineLimit)
-        let utf16 = text.utf16
-        for start in starts.dropFirst() {
-            guard start > 0, start <= utf16.count else { return false }
-            let index = utf16.index(utf16.startIndex, offsetBy: start)
-            let prior = utf16.index(before: index)
-            if utf16[prior] != 32 {
-                return false
-            }
-        }
-        return true
     }
 }
 

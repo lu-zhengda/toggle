@@ -44,6 +44,10 @@ extension SystemController {
         let id = setting.id
         let preference = setting.preference
         guard end > Date(), !endingSessions, canPerform(id) else { return }
+        if let conflict = sceneController?.temporaryTimerConflict(for: id) {
+            showFeedback(conflict, symbol: "timer", isError: true, control: id)
+            return
+        }
         if var active = temporary[id] {
             guard !active.needsRetry else { return }
             active.end = end

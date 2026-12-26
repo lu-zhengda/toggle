@@ -23,7 +23,7 @@ struct ToggleApp: App {
 final class ToggleDelegate: NSObject, NSApplicationDelegate {
     let controller = SystemController()
     let panel = TogglePanelModel()
-    lazy var scenes = SceneController(onSystemChange: { [weak controller] in
+    lazy var scenes = SceneController(system: controller, onSystemChange: { [weak controller] in
         controller?.refresh()
     })
     private var keyboardPanel: KeyboardPanel?

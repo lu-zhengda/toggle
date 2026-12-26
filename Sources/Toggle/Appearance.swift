@@ -61,17 +61,10 @@ enum SystemPreferences {
         return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "dark"
     }
 
-    static func readBool(domain: String?, key: String, defaultValue: Bool = false) -> Bool {
+    static func readBool(domain: String?, key: String, defaultValue: Bool = false) -> Bool? {
         let appID: CFString = domain.map { $0 as CFString } ?? kCFPreferencesAnyApplication
-        guard let raw = CFPreferencesCopyAppValue(key as CFString, appID) else {
-            return defaultValue
-        }
-        if let flag = raw as? Bool { return flag }
-        if let number = raw as? NSNumber { return number.boolValue }
-        if let text = raw as? String {
-            return SystemParsing.bool(fromDefaultsOutput: text, default: defaultValue)
-        }
-        return defaultValue
+        let raw = CFPreferencesCopyAppValue(key as CFString, appID)
+        return SystemParsing.boolPreference(raw, defaultValue: defaultValue)
     }
 
     static func readString(domain: String?, key: String) -> String? {

@@ -29,7 +29,6 @@ final class SystemMonitor: NSObject {
     private var disconnectNotifications: [IOBluetoothUserNotification] = []
     private var wifiDelegate: WiFiEventBridge?
     private var focusSource: DispatchSourceFileSystemObject?
-    private var focusDescriptor: Int32 = -1
 
     private let audio: AudioMonitor
 
@@ -72,7 +71,6 @@ final class SystemMonitor: NSObject {
         }
         focusSource?.cancel()
         focusSource = nil
-        focusDescriptor = -1
         audio.stop()
     }
 
@@ -179,7 +177,6 @@ final class SystemMonitor: NSObject {
         let path = FocusMode.databaseDirectory.path
         let fd = Darwin.open(path, O_EVTONLY)
         guard fd >= 0 else { return }
-        focusDescriptor = fd
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
             eventMask: [.write, .rename, .delete, .extend],

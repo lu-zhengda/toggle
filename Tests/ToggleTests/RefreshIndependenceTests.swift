@@ -2,6 +2,27 @@ import XCTest
 @testable import Toggle
 
 final class RefreshIndependenceTests: XCTestCase {
+    @MainActor
+    func testStalledProbeDoesNotKeepItsControllerAlive() async {
+        let hold = ProbeHold()
+        defer { hold.release() }
+        let started = expectation(description: "Probe started")
+        weak var released: SystemController?
+        do {
+            let controller = SystemController()
+            released = controller
+            controller.refresh(probes: [
+                RefreshProbe(key: "darkMode") {
+                    started.fulfill()
+                    hold.wait()
+                    return .darkMode(true)
+                },
+            ])
+            await fulfillment(of: [started], timeout: 2)
+        }
+        XCTAssertNil(released)
+    }
+
     func testTimeoutReturnsWhileTheProbeIsStillRunning() async {
         let hold = ProbeHold()
         let worker = Task.detached {
@@ -61,27 +82,19 @@ final class RefreshIndependenceTests: XCTestCase {
             hold.release()
             controller.setKeepAwake(false)
         }
-        controller.refresh(
+        let reads = controller.refresh(
             probes: [
                 RefreshProbe(key: "darkMode") { .darkMode(true) },
                 RefreshProbe(key: "bluetooth") {
                     hold.wait()
                     return .bluetooth(true)
                 },
-            ],
-            timeoutNanoseconds: 40_000_000
+            ]
         )
-
-        for _ in 0..<50 where !(controller.hasLoadedState && controller.darkMode) {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-
-        XCTAssertTrue(controller.hasLoadedState)
+        await reads[0].value
         XCTAssertTrue(controller.darkMode)
         XCTAssertFalse(controller.bluetooth)
-        XCTAssertFalse(controller.isRefreshing)
         XCTAssertTrue(controller.canPerform(.keepAwake))
-        XCTAssertNil(PanelChrome.refreshCaption)
 
         let option = DropdownOption(id: "60", title: "1 hour", isSelected: false)
         ToggleActions.apply(option, for: .keepAwake, controller: controller)
@@ -89,9 +102,7 @@ final class RefreshIndependenceTests: XCTestCase {
         XCTAssertEqual(controller.keepAwakeChosenMinutes, 60)
 
         hold.release()
-        for _ in 0..<50 where !controller.bluetooth {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        await reads[1].value
         XCTAssertTrue(controller.bluetooth)
         XCTAssertTrue(controller.keepAwake)
         controller.setKeepAwake(false)
@@ -104,7 +115,7 @@ final class RefreshIndependenceTests: XCTestCase {
         defer { hold.release() }
         controller.darkMode = true
         controller.muteState = .allUnmuted
-        controller.refresh(
+        let reads = controller.refresh(
             probes: [
                 RefreshProbe(key: "darkMode") {
                     hold.wait()
@@ -114,19 +125,14 @@ final class RefreshIndependenceTests: XCTestCase {
                     hold.wait()
                     return .mute(.allMuted)
                 },
-            ],
-            timeoutNanoseconds: 1_000_000_000
+            ]
         )
         controller.retireProbes(for: "darkMode")
         controller.retireProbes(for: "audio")
         controller.darkMode = true
         controller.muteState = .allUnmuted
         hold.release()
-        for _ in 0..<50 where !controller.hasLoadedState {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-        XCTAssertTrue(controller.hasLoadedState)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        for read in reads { await read.value }
         XCTAssertTrue(controller.darkMode)
         XCTAssertFalse(controller.muted)
     }
@@ -152,13 +158,8 @@ final class RefreshIndependenceTests: XCTestCase {
         let controller = SystemController()
         controller.darkMode = true
         controller.retireProbes(for: "darkMode")
-        controller.refresh(
-            probes: [RefreshProbe(key: "darkMode") { .darkMode(false) }],
-            timeoutNanoseconds: 1_000_000_000
-        )
-        for _ in 0..<50 where controller.darkMode {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        let reads = controller.refresh(probes: [RefreshProbe(key: "darkMode") { .darkMode(false) }])
+        await reads[0].value
         XCTAssertFalse(controller.darkMode)
     }
 }
@@ -177,22 +178,19 @@ private func controllerSource() throws -> URL {
 }
 
 final class ProbeHold: @unchecked Sendable {
-    private let lock = NSLock()
+    private let condition = NSCondition()
     private var released = false
 
     func wait() {
-        while true {
-            lock.lock()
-            let done = released
-            lock.unlock()
-            if done { return }
-            Thread.sleep(forTimeInterval: 0.005)
-        }
+        condition.lock()
+        while !released { condition.wait() }
+        condition.unlock()
     }
 
     func release() {
-        lock.lock()
+        condition.lock()
         released = true
-        lock.unlock()
+        condition.broadcast()
+        condition.unlock()
     }
 }

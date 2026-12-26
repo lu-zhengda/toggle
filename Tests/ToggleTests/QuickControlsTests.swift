@@ -176,6 +176,20 @@ final class QuickControlsTests: XCTestCase {
         XCTAssertEqual(epoch.captured("hiddenFiles"), 0)
     }
 
+    func testPersistedShortcutCannotBypassRecorderRules() throws {
+        let defaults = try isolatedDefaults()
+        for json in [
+            #"{"code":12,"modifiers":0,"key":"Q"}"#,
+            #"{"code":12,"modifiers":256,"key":"Q"}"#,
+            #"{"code":17,"modifiers":2048,"key":"Spacebar"}"#,
+            #"{"code":65536,"modifiers":2048,"key":"T"}"#,
+            #"{"code":17,"modifiers":2049,"key":"T"}"#,
+        ] {
+            defaults.set(Data(json.utf8), forKey: ShortcutRegistration.defaultsKey)
+            XCTAssertNil(ShortcutRegistration(defaults: defaults).shortcut, json)
+        }
+    }
+
     func testShortcutNeedsModifiersAndCanBeRestoredOrClearedLocally() throws {
         XCTAssertNil(PanelShortcut(code: 17, flags: [], characters: "t"))
         XCTAssertNil(PanelShortcut(code: 12, flags: .command, characters: "q"))

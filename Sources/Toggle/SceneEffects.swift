@@ -303,7 +303,13 @@ enum LiveSceneBridge {
         case (.mute, .bool(let muted)):
             guard let uid = targetID, !uid.isEmpty else { return false }
             return await offMain {
-                audio.setMuted(muted, uid) == .complete
+                let result = audio.setMuted(muted, uid)
+                /// A partial channel write can leave a mixed state, which has no
+                /// Boolean readback. Undo it here while the exact UID is known.
+                if result == .partial, audio.muteState(uid) == .mixed {
+                    _ = audio.setMuted(!muted, uid)
+                }
+                return result == .complete
             }
         case (.airDrop, .string(let mode)):
             guard SystemController.airDropModes.contains(mode) else { return false }
@@ -327,22 +333,9 @@ enum LiveSceneBridge {
         return await Shell.execute("/usr/bin/killall", [name], timeout: 5).success
     }
 
-    static func parseBoolPreference(_ raw: Any?, defaultValue: Bool) -> Bool? {
-        guard let raw else { return defaultValue }
-        if let flag = raw as? Bool { return flag }
-        if let number = raw as? NSNumber { return number.boolValue }
-        if let text = raw as? String {
-            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard ["true", "false", "yes", "no", "1", "0"].contains(clean) else { return nil }
-            return SystemParsing.bool(fromDefaultsOutput: clean)
-        }
-        return nil
-    }
-
     private static func readBoolPreference(domain: String?, key: String, defaultValue: Bool) -> Bool? {
         let appID: CFString = domain.map { $0 as CFString } ?? kCFPreferencesAnyApplication
         CFPreferencesAppSynchronize(appID)
-        let raw = CFPreferencesCopyAppValue(key as CFString, appID)
-        return parseBoolPreference(raw, defaultValue: defaultValue)
+        return SystemPreferences.readBool(domain: domain, key: key, defaultValue: defaultValue)
     }
 }

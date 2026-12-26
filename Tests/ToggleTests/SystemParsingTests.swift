@@ -16,10 +16,21 @@ final class SystemParsingTests: XCTestCase {
     }
 
     func testDefaultsBooleanParsing() {
-        XCTAssertTrue(SystemParsing.bool(fromDefaultsOutput: "1"))
-        XCTAssertTrue(SystemParsing.bool(fromDefaultsOutput: "true\n"))
-        XCTAssertFalse(SystemParsing.bool(fromDefaultsOutput: "0"))
-        XCTAssertTrue(SystemParsing.bool(fromDefaultsOutput: "", default: true))
+        for value: Any in [true, 1, "1", "YES", "true\n"] {
+            XCTAssertEqual(SystemParsing.boolPreference(value), true)
+        }
+        for value: Any in [false, 0, "0", "no", "FALSE"] {
+            XCTAssertEqual(SystemParsing.boolPreference(value, defaultValue: true), false)
+        }
+        XCTAssertNil(SystemParsing.boolPreference(""))
+        XCTAssertEqual(SystemParsing.boolPreference(nil, defaultValue: true), true)
+    }
+
+    func testLowPowerAvailabilityRequiresAnExactKeyAndRecognizedValue() {
+        for text in ["notlowpowermode 1", "lowpowermode", "lowpowermode unknown", "lowpowermode 2"] {
+            XCTAssertNil(SystemParsing.lowPowerModeValue(in: text), text)
+        }
+        XCTAssertEqual(SystemParsing.lowPowerModeValue(in: "lowpowermode n/a\n lowpowermode 1"), true)
     }
 
     func testLowPowerModeParsing() {
