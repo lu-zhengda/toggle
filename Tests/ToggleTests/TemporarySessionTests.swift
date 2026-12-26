@@ -109,11 +109,11 @@ final class TemporarySessionTests: XCTestCase {
         let controller = try makeController(system)
         await controller.startSession(.darkMode, until: later)
         await controller.startSession(.hiddenFiles, until: later)
-        controller.refresh(probes: [
+        let reads = controller.refresh(probes: [
             RefreshProbe(key: "darkMode") { .darkMode(false) },
             RefreshProbe(key: "hiddenFiles") { .unreadable },
         ])
-        for _ in 0..<100 where !controller.hasLoadedState { try await Task.sleep(nanoseconds: 5_000_000) }
+        for read in reads { await read.value }
         XCTAssertNil(controller.temporary[.darkMode])
         XCTAssertNotNil(controller.temporary[.hiddenFiles])
         XCTAssertTrue(controller.showHiddenFiles)

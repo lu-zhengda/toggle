@@ -109,7 +109,6 @@ final class SystemController: ObservableObject {
 
     // MARK: - Operation health
 
-    private(set) var hasLoadedState = false
     @Published private(set) var feedback: ActionFeedback?
     @Published private(set) var failures: [ActionFeedback] = []
     @Published private(set) var busyActions: Set<String> = []
@@ -171,7 +170,6 @@ final class SystemController: ObservableObject {
     private var keepAwakeTimer: DispatchWorkItem?
     private var keepAwakeWatch: Task<Void, Never>?
     private var refreshGeneration = 0
-    private var unsettledProbes = 0
     private var probeEpoch = ProbeEpoch()
     private var settingsRefresh = SettingsRefresh()
     private var feedbackTask: Task<Void, Never>?
@@ -215,51 +213,32 @@ final class SystemController: ObservableObject {
         refreshSettings()
     }
 
-    /// Re-read each toggle on its own. A probe that does not return in time is left
-    /// at the last known value and applied later if it still belongs to this refresh.
-    func refresh() {
-        refresh(probes: liveProbes())
+    /// Each read publishes independently. The panel never waits for all of
+    /// them, and a hung system service must not retain the controller.
+    @discardableResult
+    func refresh(probes: [RefreshProbe]? = nil) -> [Task<Void, Never>] {
+        refreshGeneration += 1
+        return startReads(probes ?? liveProbes(), generation: refreshGeneration)
     }
 
-    func refresh(
-        probes: [RefreshProbe],
-        timeoutNanoseconds: UInt64 = ProbeTiming.budgetNanoseconds
-    ) {
-        refreshGeneration += 1
-        let generation = refreshGeneration
-        unsettledProbes = probes.count
-        if probes.isEmpty {
-            hasLoadedState = true
-            return
-        }
-        for probe in probes {
+    /// A notification supersedes reads of the same key only.
+    @discardableResult
+    func refreshTargeted(_ probes: [RefreshProbe]) -> [Task<Void, Never>] {
+        startReads(probes, generation: nil)
+    }
+
+    private func startReads(_ probes: [RefreshProbe], generation: Int?) -> [Task<Void, Never>] {
+        probes.map { probe in
             let key = probe.key
             let epoch = probeEpoch.beginRead(key)
             let read = probe.read
-            watch(generation: generation, key: key, epoch: epoch, timeoutNanoseconds: timeoutNanoseconds, read: read)
-        }
-    }
-
-    private func watch(
-        generation: Int,
-        key: String,
-        epoch: Int,
-        timeoutNanoseconds: UInt64,
-        read: @escaping @Sendable () -> RefreshFinding
-    ) {
-        let worker = Task.detached {
-            await Self.offMain(read)
-        }
-        Task { @MainActor [weak self] in
-            let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
-            switch outcome {
-            case .value(let finding):
-                self?.publish(finding, generation: generation, key: key, epoch: epoch)
-                self?.settle(generation)
-            case .timedOut:
-                self?.settle(generation)
-                let finding = await worker.value
-                self?.publish(finding, generation: generation, key: key, epoch: epoch)
+            return Task { @MainActor [weak self] in
+                let finding = await Self.offMain(read)
+                guard let self, generation == nil || generation == self.refreshGeneration,
+                      self.probeEpoch.accepts(key: key, captured: epoch) else { return }
+                if case .unreadable = finding { return }
+                self.apply(finding)
+                self.reconcileTemporaryChange(key: key)
             }
         }
     }
@@ -294,20 +273,6 @@ final class SystemController: ObservableObject {
         for finding in findings { apply(finding) }
         reconcileTemporaryChange(key: key)
         return .current
-    }
-
-    private func publish(_ finding: RefreshFinding, generation: Int, key: String, epoch: Int) {
-        guard generation == refreshGeneration else { return }
-        guard probeEpoch.accepts(key: key, captured: epoch) else { return }
-        if case .unreadable = finding { return }
-        apply(finding)
-        reconcileTemporaryChange(key: key)
-    }
-
-    private func settle(_ generation: Int) {
-        guard generation == refreshGeneration else { return }
-        unsettledProbes = max(0, unsettledProbes - 1)
-        if unsettledProbes == 0 { hasLoadedState = true }
     }
 
     func startMonitoring() {
@@ -365,23 +330,6 @@ final class SystemController: ObservableObject {
     func stopMonitoring() {
         monitor?.stop()
         monitor = nil
-    }
-
-    /// Re-reads targeted probes in response to live OS notifications without
-    /// cancelling an in-flight full refresh.
-    func refreshTargeted(_ probes: [RefreshProbe]) {
-        for probe in probes {
-            let key = probe.key
-            let epoch = probeEpoch.beginRead(key)
-            let read = probe.read
-            Task { @MainActor [weak self] in
-                let finding = await Self.offMain(read)
-                guard let self, self.probeEpoch.accepts(key: key, captured: epoch) else { return }
-                if case .unreadable = finding { return }
-                self.apply(finding)
-                self.reconcileTemporaryChange(key: key)
-            }
-        }
     }
 
     func refreshOutput() { refreshTargeted(Self.outputProbes(outputAudio)) }

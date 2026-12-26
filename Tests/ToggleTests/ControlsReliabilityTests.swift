@@ -166,7 +166,7 @@ final class ControlsReliabilityTests: XCTestCase {
 
     @MainActor
     func testNewestReadWinsAcrossFullAndTargetedRefreshes() async throws {
-        for (firstFull, secondFull) in [(false, false), (true, false), (false, true)] {
+        for (firstFull, secondFull) in [(false, false), (true, false), (false, true), (true, true)] {
             let controller = SystemController()
             let hold = ProbeHold()
             defer { hold.release() }
@@ -175,15 +175,15 @@ final class ControlsReliabilityTests: XCTestCase {
                 return .micMute(.allUnmuted)
             }]
             let new = [RefreshProbe(key: "micMute") { .micMute(.allMuted) }]
-            if firstFull { controller.refresh(probes: old) } else { controller.refreshTargeted(old) }
-            if secondFull { controller.refresh(probes: new) } else { controller.refreshTargeted(new) }
-            for _ in 0..<100 where !controller.micMuted { try await Task.sleep(nanoseconds: 5_000_000) }
+            let first = firstFull ? controller.refresh(probes: old) : controller.refreshTargeted(old)
+            let second = secondFull ? controller.refresh(probes: new) : controller.refreshTargeted(new)
+            await second[0].value
             XCTAssertTrue(controller.micMuted)
             hold.release()
-            try await Task.sleep(nanoseconds: 80_000_000)
+            await first[0].value
             XCTAssertTrue(controller.micMuted)
-            controller.refreshTargeted([RefreshProbe(key: "micMute") { .micMute(.unavailable) }])
-            for _ in 0..<100 where controller.micMuted { try await Task.sleep(nanoseconds: 5_000_000) }
+            let removed = controller.refreshTargeted([RefreshProbe(key: "micMute") { .micMute(.unavailable) }])
+            await removed[0].value
             XCTAssertFalse(controller.micMuted)
             XCTAssertNil(ToggleActions.isOn(.micMute, controller: controller))
         }

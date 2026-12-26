@@ -483,14 +483,14 @@ final class LinkRunnerTests: XCTestCase {
                 hold.wait()
                 return .darkMode(false)
             }]
-            if full { rig.controller.refresh(probes: stale) } else { rig.controller.refreshTargeted(stale) }
+            let reads = full ? rig.controller.refresh(probes: stale) : rig.controller.refreshTargeted(stale)
             await fulfillment(of: [started], timeout: 2)
             let outcome = await rig.controller.fresh(
                 .darkMode, probes: [RefreshProbe(key: "darkMode") { .darkMode(true) }]
             )
             XCTAssertEqual(outcome, .current)
             hold.release()
-            try await Task.sleep(nanoseconds: 80_000_000)
+            await reads[0].value
             XCTAssertTrue(rig.controller.darkMode, full ? "full refresh" : "targeted refresh")
             rig.controller.darkMode = false
         }
