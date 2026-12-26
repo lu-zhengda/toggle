@@ -106,7 +106,7 @@ final class AudioMonitor {
     func start() {
         guard !started else { return }
         started = true
-        bind()
+        bind(changed: .input)
     }
 
     func stop() {

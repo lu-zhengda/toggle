@@ -4,7 +4,6 @@ import Foundation
 
 struct DropdownInteraction: Equatable {
     var expandedID: ToggleID?
-    private(set) var awaitsBeforeClose = 0
 
     mutating func toggle(_ id: ToggleID) {
         expandedID = expandedID == id ? nil : id
@@ -15,34 +14,6 @@ struct DropdownInteraction: Equatable {
         guard expandedID == id else { return false }
         expandedID = nil
         return true
-    }
-}
-
-enum DropdownTiming {
-    struct Sample: Equatable {
-        var expandNanoseconds: UInt64
-        var pickNanoseconds: UInt64
-        var awaitsBeforeClose: Int
-    }
-
-    static func measure(iterations: Int = 50) -> Sample {
-        var expandTotal: UInt64 = 0
-        var pickTotal: UInt64 = 0
-        let count = max(iterations, 1)
-        for _ in 0..<count {
-            var menu = DropdownInteraction()
-            let expandStart = DispatchTime.now().uptimeNanoseconds
-            menu.toggle(.keepAwake)
-            expandTotal += DispatchTime.now().uptimeNanoseconds &- expandStart
-            let pickStart = DispatchTime.now().uptimeNanoseconds
-            _ = menu.closeForPick(.keepAwake)
-            pickTotal += DispatchTime.now().uptimeNanoseconds &- pickStart
-        }
-        return Sample(
-            expandNanoseconds: expandTotal / UInt64(count),
-            pickNanoseconds: pickTotal / UInt64(count),
-            awaitsBeforeClose: 0
-        )
     }
 }
 
@@ -118,7 +89,6 @@ enum RowSwitch {
 }
 
 enum PanelChrome {
-    static let refreshCaption: String? = nil
     static let identifier = "toggle-panel"
 }
 

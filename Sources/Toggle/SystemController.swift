@@ -109,8 +109,7 @@ final class SystemController: ObservableObject {
 
     // MARK: - Operation health
 
-    @Published private(set) var isRefreshing = false
-    @Published private(set) var hasLoadedState = false
+    private(set) var hasLoadedState = false
     @Published private(set) var feedback: ActionFeedback?
     @Published private(set) var failures: [ActionFeedback] = []
     @Published private(set) var busyActions: Set<String> = []
@@ -228,7 +227,6 @@ final class SystemController: ObservableObject {
         refreshGeneration += 1
         let generation = refreshGeneration
         unsettledProbes = probes.count
-        isRefreshing = false
         if probes.isEmpty {
             hasLoadedState = true
             return
@@ -249,19 +247,18 @@ final class SystemController: ObservableObject {
         read: @escaping @Sendable () -> RefreshFinding
     ) {
         let worker = Task.detached {
-            await Self.blocking(read)
+            await Self.offMain(read)
         }
         Task { @MainActor [weak self] in
             let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
-            guard let self else { return }
             switch outcome {
             case .value(let finding):
-                self.publish(finding, generation: generation, key: key, epoch: epoch)
-                self.settle(generation)
+                self?.publish(finding, generation: generation, key: key, epoch: epoch)
+                self?.settle(generation)
             case .timedOut:
-                self.settle(generation)
+                self?.settle(generation)
                 let finding = await worker.value
-                self.publish(finding, generation: generation, key: key, epoch: epoch)
+                self?.publish(finding, generation: generation, key: key, epoch: epoch)
             }
         }
     }
@@ -282,7 +279,7 @@ final class SystemController: ObservableObject {
         let snapshot = probeEpoch
         /// Read device availability and state together, under one timeout.
         let worker = Task.detached {
-            await Self.blocking { required.map { $0.read() } }
+            await Self.offMain { required.map { $0.read() } }
         }
         let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
         guard ActionGate.accepts(key, while: busyActions),
@@ -362,7 +359,6 @@ final class SystemController: ObservableObject {
         ))
         self.monitor = monitor
         monitor.start()
-        refreshInput()
     }
 
     func stopMonitoring() {
@@ -378,7 +374,7 @@ final class SystemController: ObservableObject {
             let epoch = probeEpoch.beginRead(key)
             let read = probe.read
             Task { @MainActor [weak self] in
-                let finding = await Self.blocking(read)
+                let finding = await Self.offMain(read)
                 guard let self, self.probeEpoch.accepts(key: key, captured: epoch) else { return }
                 if case .unreadable = finding { return }
                 self.apply(finding)
@@ -526,7 +522,7 @@ final class SystemController: ObservableObject {
         let generation = settingsRefresh.begin()
         Task { @MainActor [weak self] in
             await Task.yield()
-            let snapshot = await Self.blocking { Self.readSettingsSnapshot() }
+            let snapshot = await Self.offMain { Self.readSettingsSnapshot() }
             guard let self, self.settingsRefresh.accepts(generation) else { return }
             self.applySettings(snapshot)
         }
@@ -690,7 +686,7 @@ final class SystemController: ObservableObject {
 
     /// Blocking system calls run on a dispatch thread. A cooperative task that
     /// blocks would stall later awaits, including subprocess reads in tests.
-    nonisolated private static func blocking<Value: Sendable>(
+    nonisolated private static func offMain<Value: Sendable>(
         _ operation: @escaping @Sendable () -> Value
     ) async -> Value {
         await withCheckedContinuation { continuation in
@@ -698,12 +694,6 @@ final class SystemController: ObservableObject {
                 continuation.resume(returning: operation())
             }
         }
-    }
-
-    nonisolated private static func offMain<Value: Sendable>(
-        _ operation: @escaping @Sendable () -> Value
-    ) async -> Value {
-        await blocking(operation)
     }
 
     func canPerform(_ id: ToggleID) -> Bool {

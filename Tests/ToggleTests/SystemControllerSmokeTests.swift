@@ -17,7 +17,6 @@ final class SystemControllerSmokeTests: XCTestCase {
         }
 
         XCTAssertTrue(controller.hasLoadedState)
-        XCTAssertFalse(controller.isRefreshing)
         XCTAssertTrue(controller.busyActions.isEmpty)
     }
 }

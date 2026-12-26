@@ -30,6 +30,21 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertNil(panel.hovered)
     }
 
+    func testPointerMotionPublishesOnlyWhenTheHoverTargetChanges() throws {
+        let panel = TogglePanelModel(defaults: try freshDefaults())
+        var changes = 0
+        let subscription = panel.objectWillChange.sink { changes += 1 }
+        defer { subscription.cancel() }
+        panel.notePanelOpened()
+        for x in 0..<100 {
+            panel.pointerMoved(over: .tile(.wifi), at: CGPoint(x: x, y: 6))
+        }
+        XCTAssertEqual(changes, 1)
+        panel.notePanelClosed()
+        panel.notePanelHidden()
+        XCTAssertEqual(changes, 2)
+    }
+
     func testPointerMoveArmsOneCellAtATime() throws {
         let panel = TogglePanelModel(defaults: try freshDefaults())
         panel.notePanelOpened()

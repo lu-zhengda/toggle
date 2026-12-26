@@ -2,6 +2,25 @@ import XCTest
 @testable import Toggle
 
 final class RefreshIndependenceTests: XCTestCase {
+    @MainActor
+    func testTimedOutProbeDoesNotKeepItsControllerAlive() async throws {
+        let hold = ProbeHold()
+        defer { hold.release() }
+        weak var released: SystemController?
+        do {
+            let controller = SystemController()
+            released = controller
+            controller.refresh(probes: [
+                RefreshProbe(key: "darkMode") { hold.wait(); return .darkMode(true) },
+            ], timeoutNanoseconds: 1)
+            for _ in 0..<100 where !controller.hasLoadedState {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            XCTAssertTrue(controller.hasLoadedState)
+        }
+        XCTAssertNil(released)
+    }
+
     func testTimeoutReturnsWhileTheProbeIsStillRunning() async {
         let hold = ProbeHold()
         let worker = Task.detached {
@@ -79,9 +98,7 @@ final class RefreshIndependenceTests: XCTestCase {
         XCTAssertTrue(controller.hasLoadedState)
         XCTAssertTrue(controller.darkMode)
         XCTAssertFalse(controller.bluetooth)
-        XCTAssertFalse(controller.isRefreshing)
         XCTAssertTrue(controller.canPerform(.keepAwake))
-        XCTAssertNil(PanelChrome.refreshCaption)
 
         let option = DropdownOption(id: "60", title: "1 hour", isSelected: false)
         ToggleActions.apply(option, for: .keepAwake, controller: controller)

@@ -12,16 +12,16 @@ final class PanelLayoutTests: XCTestCase {
         let closed = menu.closeForPick(.keepAwake)
         XCTAssertTrue(closed)
         XCTAssertNil(menu.expandedID)
-        XCTAssertEqual(menu.awaitsBeforeClose, 0)
         XCTAssertFalse(menu.closeForPick(.keepAwake))
-
-        let sample = DropdownTiming.measure()
-        XCTAssertEqual(sample.awaitsBeforeClose, 0)
-        XCTAssertLessThan(sample.expandNanoseconds, 1_000_000)
-        XCTAssertLessThan(sample.pickNanoseconds, 1_000_000)
-        print(
-            "dropdown timing expand=\(sample.expandNanoseconds)ns pick=\(sample.pickNanoseconds)ns awaits=\(sample.awaitsBeforeClose)"
-        )
+        for id in ToggleID.allCases where id.hasDropdown {
+            menu.toggle(id)
+            for other in ToggleID.allCases where other != id {
+                XCTAssertFalse(menu.closeForPick(other))
+                XCTAssertEqual(menu.expandedID, id)
+            }
+            XCTAssertTrue(menu.closeForPick(id))
+            XCTAssertNil(menu.expandedID)
+        }
     }
 
     func testShorterPanelReplacesThePreviousHeight() {
@@ -70,7 +70,6 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertTrue(ActionGate.accepts("darkMode", while: ["bluetooth", "wifi"]))
         XCTAssertTrue(ActionGate.accepts("keepAwake", while: ["audio", "lowPower"]))
         XCTAssertFalse(ActionGate.accepts("darkMode", while: ["darkMode"]))
-        XCTAssertNil(PanelChrome.refreshCaption)
     }
 
     func testListSwitchDisablesForConflictingActions() throws {
