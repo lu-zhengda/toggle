@@ -658,6 +658,30 @@ final class SceneTests: XCTestCase {
         rig.controller.finishAction("hiddenFiles", success: true, successMessage: "", failureMessage: "")
     }
 
+    func testEverySceneWriteHoldsAllConflictingServicesAndLeavesOtherActionsAlone() async throws {
+        let rig = try makeLinkRig()
+        let system = rig.controller
+        let fixture = rig.fixture
+        var effects = fixture.effects
+        effects.write = { key, value, targetID, reload in
+            await MainActor.run {
+                XCTAssertFalse(system.beginAction("darkMode"))
+                XCTAssertFalse(system.beginAction("micMute"))
+                XCTAssertFalse(system.beginAction("wifi"))
+                XCTAssertTrue(system.canPerform(.hiddenFiles))
+            }
+            return await fixture.effects.write(key, value, targetID, reload)
+        }
+        let scenes = SceneController(system: system, effects: effects, defaults: try freshDefaults())
+        XCTAssertTrue(system.beginAction("dock"))
+        await scenes.activate(try XCTUnwrap(scenes.scene(withID: "builtin.focus")))
+        XCTAssertEqual(system.busyActions, ["dock"])
+        await scenes.restoreActive()
+        XCTAssertEqual(fixture.writes.count, 6)
+        XCTAssertEqual(system.busyActions, ["dock"])
+        system.finishAction("dock", success: true, successMessage: "", failureMessage: "")
+    }
+
     func testDeferredPanelTimerChecksLiveSceneAtExecution() async throws {
         let rig = try makeLinkRig()
         let focus = try XCTUnwrap(rig.scenes.scene(withID: "builtin.focus"))
