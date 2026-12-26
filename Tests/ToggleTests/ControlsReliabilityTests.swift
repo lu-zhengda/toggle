@@ -4,26 +4,15 @@ import XCTest
 @testable import Toggle
 
 final class ControlsReliabilityTests: XCTestCase {
-    func testPreferenceValueHandlesModernDefaultsMissingKeyStderr() {
-        let missingKey = CommandResult(
-            stdout: "",
-            stderr: "Error: Could not find key 'CreateDesktop' in domain 'com.apple.finder'.\n",
-            terminationStatus: 1,
-            launchError: nil,
-            timedOut: false
-        )
-        XCTAssertEqual(SessionEffects.preferenceValue(.hideDesktopIcons, from: missingKey), false)
-        XCTAssertEqual(SessionEffects.preferenceValue(.hiddenFiles, from: missingKey), false)
-        XCTAssertEqual(SessionEffects.preferenceValue(.darkMode, from: missingKey), false)
-
-        let legacyMissing = CommandResult(
-            stdout: "",
-            stderr: "The domain/default pair of (com.apple.finder, CreateDesktop) does not exist\n",
-            terminationStatus: 1,
-            launchError: nil,
-            timedOut: false
-        )
-        XCTAssertEqual(SessionEffects.preferenceValue(.hideDesktopIcons, from: legacyMissing), false)
+    func testMalformedPreferencesAreNotTreatedAsVerifiedState() throws {
+        let domain = "Toggle.Preferences.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let key = "CreateDesktop"
+        for value: Any in ["invalid", 2, [false]] {
+            defaults.set(value, forKey: key)
+            XCTAssertNil(SystemPreferences.readBool(domain: domain, key: key, defaultValue: true))
+        }
     }
 
     func testAutomationDeniedErrorClassification() {

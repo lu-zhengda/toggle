@@ -303,23 +303,21 @@ final class TemporarySessionTests: XCTestCase {
         XCTAssertNil(SessionMenu.deadline(for: "99", now: now))
     }
 
-    func testMissingFinderKeysDifferFromFailuresAndInversionIsConsistent() {
-        func parsed(_ id: ToggleID, _ text: String = "", status: Int32 = 0, timedOut: Bool = false) -> Bool? {
-            SessionEffects.preferenceValue(id, from: CommandResult(
-                stdout: text, stderr: status == 1 ? "key does not exist" : "",
-                terminationStatus: status, launchError: nil, timedOut: timedOut
-            ))
-        }
-        XCTAssertEqual(parsed(.hideDesktopIcons, "NO\n"), true)
-        XCTAssertEqual(parsed(.hideDesktopIcons, "1"), false)
-        XCTAssertEqual(parsed(.hideDesktopIcons, status: 1), false)
-        XCTAssertEqual(parsed(.hiddenFiles, status: 1), false)
-        XCTAssertEqual(parsed(.hiddenFiles, "YES"), true)
-        XCTAssertEqual(parsed(.darkMode, "Dark"), true)
-        XCTAssertEqual(parsed(.darkMode, status: 1), false)
-        XCTAssertNil(parsed(.darkMode, status: 1, timedOut: true))
-        XCTAssertNil(parsed(.hiddenFiles, "bad read"))
-        XCTAssertNil(parsed(.hiddenFiles, status: 9))
-        XCTAssertNil(parsed(.bluetooth, "0"))
+    func testMissingFinderKeysDifferFromFailuresAndInversionIsConsistent() throws {
+        let domain = "Toggle.FinderTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        func read(_ id: ToggleID) -> Bool? { SessionEffects.finderValue(id, domain: domain) }
+        XCTAssertEqual(read(.hideDesktopIcons), false)
+        XCTAssertEqual(read(.hiddenFiles), false)
+        defaults.set("NO\n", forKey: "CreateDesktop")
+        defaults.set("YES", forKey: "AppleShowAllFiles")
+        XCTAssertEqual(read(.hideDesktopIcons), true)
+        XCTAssertEqual(read(.hiddenFiles), true)
+        defaults.set(1, forKey: "CreateDesktop")
+        defaults.set("bad read", forKey: "AppleShowAllFiles")
+        XCTAssertEqual(read(.hideDesktopIcons), false)
+        XCTAssertNil(read(.hiddenFiles))
+        XCTAssertNil(read(.bluetooth))
     }
 }

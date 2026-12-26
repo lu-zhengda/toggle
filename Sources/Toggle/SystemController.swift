@@ -399,9 +399,9 @@ final class SystemController: ObservableObject {
             RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) },
             RefreshProbe(key: "desktopIcons") { SessionEffects.probe(.hideDesktopIcons) },
             RefreshProbe(key: "hiddenFiles") { SessionEffects.probe(.hiddenFiles) },
-            RefreshProbe(key: "fileExtensions") { .fileExtensions(readFileExtensions()) },
-            RefreshProbe(key: "dock") { .dockAutohide(readDockAutohide()) },
-            RefreshProbe(key: "stageManager") { .stageManager(readStageManager()) },
+            RefreshProbe(key: "fileExtensions") { readFileExtensions().map(RefreshFinding.fileExtensions) ?? .unreadable },
+            RefreshProbe(key: "dock") { readDockAutohide().map(RefreshFinding.dockAutohide) ?? .unreadable },
+            RefreshProbe(key: "stageManager") { readStageManager().map(RefreshFinding.stageManager) ?? .unreadable },
             RefreshProbe(key: "nightShift") { .nightShift(NightShift.isEnabled()) },
             RefreshProbe(key: "trueTone") { .trueTone(enabled: TrueTone.isEnabled(), available: TrueTone.isAvailable) },
             RefreshProbe(key: "wifi") {
@@ -759,7 +759,7 @@ final class SystemController: ObservableObject {
         target: Bool,
         apply: @escaping @MainActor (Bool) -> Void,
         operation: @escaping @Sendable () async -> Bool,
-        read: @escaping @Sendable () -> Bool
+        read: @escaping @Sendable () -> Bool?
     ) {
         guard beginAction(key) else { return }
         apply(target)
@@ -768,11 +768,11 @@ final class SystemController: ObservableObject {
             let operationSucceeded = await operation()
             let actual = await Self.offMain(read)
             guard let self else { return }
-            apply(actual)
+            apply(actual ?? !target)
             self.finishAction(
                 key,
                 success: operationSucceeded && actual == target,
-                successMessage: "\(title) is \(actual ? "on" : "off").",
+                successMessage: "\(title) is \(target ? "on" : "off").",
                 failureMessage: "Couldn’t change \(title)."
             )
         }
@@ -1367,7 +1367,7 @@ final class SystemController: ObservableObject {
         )
     }
 
-    nonisolated private static func readFileExtensions() -> Bool {
+    nonisolated private static func readFileExtensions() -> Bool? {
         SystemPreferences.readBool(domain: nil, key: "AppleShowAllExtensions")
     }
 
@@ -1392,7 +1392,7 @@ final class SystemController: ObservableObject {
         )
     }
 
-    nonisolated private static func readDockAutohide() -> Bool {
+    nonisolated private static func readDockAutohide() -> Bool? {
         SystemPreferences.readBool(domain: "com.apple.dock", key: "autohide")
     }
 
@@ -1417,7 +1417,7 @@ final class SystemController: ObservableObject {
         )
     }
 
-    nonisolated private static func readStageManager() -> Bool {
+    nonisolated private static func readStageManager() -> Bool? {
         SystemPreferences.readBool(domain: "com.apple.WindowManager", key: "GloballyEnabled")
     }
 

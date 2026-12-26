@@ -123,16 +123,8 @@ struct SessionEffects: Sendable {
 
     static let live = SessionEffects(
         read: { id in
-            if id == .darkMode {
-                return Appearance.isDark()
-            }
-            guard let key = finderKey(id) else { return nil }
-            let raw = SystemPreferences.readBool(
-                domain: "com.apple.finder",
-                key: key,
-                defaultValue: id == .hideDesktopIcons
-            )
-            return raw != (id == .hideDesktopIcons)
+            if id == .darkMode { return Appearance.isDark() }
+            return finderValue(id)
         },
         write: { id, value in
             if id == .darkMode {
@@ -158,38 +150,19 @@ struct SessionEffects: Sendable {
         case .darkMode:
             return .darkMode(Appearance.isDark())
         case .hiddenFiles:
-            return .hiddenFiles(SystemPreferences.readBool(
-                domain: "com.apple.finder",
-                key: "AppleShowAllFiles",
-                defaultValue: false
-            ))
+            return finderValue(id).map(RefreshFinding.hiddenFiles) ?? .unreadable
         case .hideDesktopIcons:
-            return .desktopIconsVisible(SystemPreferences.readBool(
-                domain: "com.apple.finder",
-                key: "CreateDesktop",
-                defaultValue: true
-            ))
+            return finderValue(id).map { .desktopIconsVisible(!$0) } ?? .unreadable
         default:
             return .unreadable
         }
     }
 
-    static func preferenceValue(_ id: ToggleID, from result: CommandResult) -> Bool? {
-        guard id == .darkMode || finderKey(id) != nil else { return nil }
-        guard result.success else {
-            let lowered = result.stderr.lowercased()
-            let missingKey = lowered.contains("does not exist") || lowered.contains("could not find key")
-            if !result.timedOut, result.launchError == nil, result.terminationStatus == 1,
-               missingKey { return false }
-            return nil
-        }
-        let raw = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if id == .darkMode {
-            guard raw == "dark" || raw == "light" else { return nil }
-            return raw == "dark"
-        }
-        guard ["true", "false", "yes", "no", "1", "0"].contains(raw) else { return nil }
-        return SystemParsing.bool(fromDefaultsOutput: raw) != (id == .hideDesktopIcons)
+    static func finderValue(_ id: ToggleID, domain: String = "com.apple.finder") -> Bool? {
+        guard let key = finderKey(id),
+              let raw = SystemPreferences.readBool(domain: domain, key: key, defaultValue: id == .hideDesktopIcons)
+        else { return nil }
+        return raw != (id == .hideDesktopIcons)
     }
 
     private static func finderKey(_ id: ToggleID) -> String? {

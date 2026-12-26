@@ -752,13 +752,13 @@ final class SceneTests: XCTestCase {
     }
 
     func testPreferenceBoolParserHandlesMissingTypesAndInvalidText() {
-        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(nil, defaultValue: true), true)
-        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(nil, defaultValue: false), false)
-        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(true, defaultValue: false), true)
-        XCTAssertEqual(LiveSceneBridge.parseBoolPreference(NSNumber(value: 0), defaultValue: true), false)
-        XCTAssertEqual(LiveSceneBridge.parseBoolPreference("YES", defaultValue: false), true)
-        XCTAssertEqual(LiveSceneBridge.parseBoolPreference("0", defaultValue: true), false)
-        XCTAssertNil(LiveSceneBridge.parseBoolPreference("maybe", defaultValue: false))
+        XCTAssertEqual(SystemParsing.boolPreference(nil, defaultValue: true), true)
+        XCTAssertEqual(SystemParsing.boolPreference(nil, defaultValue: false), false)
+        XCTAssertEqual(SystemParsing.boolPreference(true, defaultValue: false), true)
+        XCTAssertEqual(SystemParsing.boolPreference(NSNumber(value: 0), defaultValue: true), false)
+        XCTAssertEqual(SystemParsing.boolPreference("YES", defaultValue: false), true)
+        XCTAssertEqual(SystemParsing.boolPreference("0", defaultValue: true), false)
+        XCTAssertNil(SystemParsing.boolPreference("maybe", defaultValue: false))
     }
 
     // MARK: - Per-device mute & availability

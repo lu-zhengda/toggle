@@ -22,10 +22,23 @@ enum SystemParsing {
             .compactMap { Int($0) }
     }
 
-    static func bool(fromDefaultsOutput output: String, default defaultValue: Bool = false) -> Bool {
-        let value = output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if value.isEmpty { return defaultValue }
-        return value == "1" || value == "true" || value == "yes"
+    /// The documented default applies to an absent key only. A malformed
+    /// value cannot establish a baseline for a timer or verify a write.
+    static func boolPreference(_ raw: Any?, defaultValue: Bool = false) -> Bool? {
+        guard let raw else { return defaultValue }
+        if let number = raw as? NSNumber {
+            switch number.doubleValue {
+            case 0: return false
+            case 1: return true
+            default: return nil
+            }
+        }
+        guard let text = raw as? String else { return nil }
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "true", "yes", "1": return true
+        case "false", "no", "0": return false
+        default: return nil
+        }
     }
 
     static func lowPowerModeValue(in output: String) -> Bool? {
