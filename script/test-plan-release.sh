@@ -15,6 +15,8 @@ printf '#!/usr/bin/env bash\ngrep -Fqx "$3" "%s/released"\n' "$work" > "$work/gh
 chmod +x "$work/gh"
 : > "$work/released"
 git -C "$repo" init -q -b main
+git -C "$repo" config commit.gpgSign false
+git -C "$repo" config tag.gpgSign false
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
 git -C "$repo" tag v1.0.0
 git -C "$repo" tag v1.1.0
@@ -80,6 +82,17 @@ git -C "$repo" checkout -q -b side
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m side
 head=$(git -C "$repo" rev-parse HEAD)
 check "not on main" 1 "" BUMP=patch
+
+# Reject malformed versions before signing or compiling.
+cp "$root/build-app.sh" "$work/"
+for version in 1.2 01.2.3 1.2.3-beta; do
+    status=0
+    TOGGLE_VERSION=$version TOGGLE_CODESIGN_IDENTITY=- "$work/build-app.sh" > "$work/log" 2>&1 || status=$?
+    if [[ $status != 1 ]] || ! grep -q '^error: TOGGLE_VERSION must be MAJOR.MINOR.PATCH' "$work/log"; then
+        echo "FAIL expected a version error for $version" >&2
+        failures=$((failures + 1))
+    fi
+done
 
 if (( failures > 0 )); then exit 1; fi
 echo "PASS release planning"

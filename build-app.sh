@@ -16,17 +16,17 @@ DEFAULT_SIGNING_IDENTITY="Developer ID Application: Zhengda Lu (XY7H3QGJ2T)"
 SIGNING_IDENTITY="${TOGGLE_CODESIGN_IDENTITY:-${DEFAULT_SIGNING_IDENTITY}}"
 BUILD_ARGS=(-c release --arch arm64 --arch x86_64)
 
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
 # Release automation sets TOGGLE_VERSION to the planned X.Y.Z. Both bundle
 # versions stay equal. Unset, local and CI bundles use the fallback.
 VERSION="${TOGGLE_VERSION:-1.5.1}"
 if [[ ! "${VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
     fail "TOGGLE_VERSION must be MAJOR.MINOR.PATCH without leading zeros (got: ${VERSION})"
 fi
-
-fail() {
-    echo "error: $*" >&2
-    exit 1
-}
 
 if [ "${SIGNING_IDENTITY}" != "-" ] \
     && ! security find-identity -v -p codesigning \
