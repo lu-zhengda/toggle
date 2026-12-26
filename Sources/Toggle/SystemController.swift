@@ -94,12 +94,12 @@ final class SystemController: ObservableObject {
     @Published var launchAtLogin = false
     @Published var keepAwakeMode: KeepAwakeMode {
         didSet {
-            UserDefaults.standard.set(keepAwakeMode.rawValue, forKey: Self.keepAwakeModeKey)
+            sessionDefaults.set(keepAwakeMode.rawValue, forKey: Self.keepAwakeModeKey)
             if keepAwake, oldValue != keepAwakeMode { reconfigureKeepAwake() }
         }
     }
     @Published var defaultKeepAwakeMinutes: Int {
-        didSet { UserDefaults.standard.set(defaultKeepAwakeMinutes, forKey: Self.defaultKeepAwakeMinutesKey) }
+        didSet { sessionDefaults.set(defaultKeepAwakeMinutes, forKey: Self.defaultKeepAwakeMinutesKey) }
     }
     @Published var isCheckingForUpdates = false
     @Published var updateStatus: String?
@@ -166,7 +166,8 @@ final class SystemController: ObservableObject {
     let nightShiftAvailable = NightShift.isAvailable
     var bluetoothAvailable = BluetoothPower.isAvailable
 
-    private var assertionIDs: [IOPMAssertionID] = []
+    var powerClient = PowerAssertionClient.live
+    private var keepAwakePower: PowerAssertion?
     private var keepAwakeTimer: DispatchWorkItem?
     private var keepAwakeWatch: Task<Void, Never>?
     private var refreshGeneration = 0
@@ -208,9 +209,9 @@ final class SystemController: ObservableObject {
         self.sessionDefaults = sessionDefaults
         self.energy = energy ?? EnergyMonitor()
         airPodsPreferredID = UserDefaults.standard.string(forKey: Self.preferredAirPodsIDKey)
-        let storedMode = UserDefaults.standard.string(forKey: Self.keepAwakeModeKey)
+        let storedMode = sessionDefaults.string(forKey: Self.keepAwakeModeKey)
         keepAwakeMode = storedMode.flatMap(KeepAwakeMode.init(rawValue:)) ?? .both
-        defaultKeepAwakeMinutes = UserDefaults.standard.integer(forKey: Self.defaultKeepAwakeMinutesKey)
+        defaultKeepAwakeMinutes = KeepAwakeDuration.normalized(sessionDefaults.integer(forKey: Self.defaultKeepAwakeMinutesKey))
         refreshSettings()
     }
 
@@ -321,7 +322,7 @@ final class SystemController: ObservableObject {
             onLowPower: { [weak self] in
                 self?.refreshTargeted([
                     RefreshProbe(key: "lowPower") {
-                        .lowPower(enabled: Self.readLowPowerMode(), available: Self.lowPowerModeSupported())
+                        .lowPower(enabled: Self.readLowPowerMode(), available: LowPowerMode.isSupported())
                     },
                 ])
             },
@@ -414,7 +415,7 @@ final class SystemController: ObservableObject {
             },
             RefreshProbe(key: "airDrop") { .airDrop(readAirDrop()) },
             RefreshProbe(key: "lowPower") {
-                .lowPower(enabled: readLowPowerMode(), available: lowPowerModeSupported())
+                .lowPower(enabled: readLowPowerMode(), available: LowPowerMode.isSupported())
             },
             RefreshProbe(key: "doNotDisturb") { .focus(FocusMode.currentState()) },
             RefreshProbe(key: "accessibility") { .accessibility(AXIsProcessTrusted()) },
@@ -863,8 +864,7 @@ final class SystemController: ObservableObject {
     ) {
         keepAwakeTimer?.cancel()
         keepAwakeTimer = nil
-        for id in assertionIDs { IOPMAssertionRelease(id) }
-        assertionIDs = []
+        keepAwakePower = nil
         keepAwakeUntil = nil
         keepAwake = false
         if !preserveChoice {
@@ -875,20 +875,16 @@ final class SystemController: ObservableObject {
             return
         }
 
-        for type in keepAwakeMode.assertionTypes {
-            var assertionID: IOPMAssertionID = 0
-            let result = IOPMAssertionCreateWithName(
-                type as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Toggle: Keep Awake (\(keepAwakeMode.commandEquivalent))" as CFString,
-                &assertionID
-            )
-            if result == kIOReturnSuccess { assertionIDs.append(assertionID) }
-        }
-        guard !assertionIDs.isEmpty else {
+        guard let power = PowerAssertion(
+            types: keepAwakeMode.assertionTypes,
+            reason: "Toggle: Keep Awake (\(keepAwakeMode.commandEquivalent))",
+            client: powerClient
+        ) else {
+            keepAwakeChosenMinutes = nil
             watchKeepAwakeClock()
             return
         }
+        keepAwakePower = power
         keepAwake = true
         if !preserveChoice {
             keepAwakeChosenMinutes = chosenMinutes
@@ -1477,16 +1473,6 @@ final class SystemController: ObservableObject {
 
     nonisolated private static func readLowPowerMode() -> Bool {
         ProcessInfo.processInfo.isLowPowerModeEnabled
-    }
-
-    /// `pmset -g` can omit `lowpowermode` even when supported; fall back to `pmset -g custom`.
-    nonisolated private static func lowPowerModeSupported() -> Bool {
-        if SystemParsing.lowPowerModeValue(in: Shell.run("/usr/bin/pmset", ["-g"])) != nil {
-            return true
-        }
-        return SystemParsing.lowPowerModeValue(
-            in: Shell.run("/usr/bin/pmset", ["-g", "custom"])
-        ) != nil
     }
 
     // MARK: - Audio output

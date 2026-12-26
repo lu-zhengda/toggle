@@ -85,31 +85,44 @@ enum SessionMenu {
     }
 }
 
-/// Presentation uses its own system and display assertions. The regular
-/// Keep Awake mode, selected duration and deadline remain untouched.
+struct PowerAssertionClient {
+    var acquire: (String, String) -> IOPMAssertionID?
+    var release: (IOPMAssertionID) -> Void
+
+    static var live: PowerAssertionClient {
+        PowerAssertionClient(
+            acquire: { type, reason in
+                var id: IOPMAssertionID = 0
+                let result = IOPMAssertionCreateWithName(
+                    type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), reason as CFString, &id
+                )
+                return result == kIOReturnSuccess ? id : nil
+            },
+            release: { IOPMAssertionRelease($0) }
+        )
+    }
+}
+
+/// Owns one independent set of assertions. A mode that requests both
+/// system and display sleep prevention cannot succeed with only one.
 final class PowerAssertion {
     private let ids: [IOPMAssertionID]
+    private let release: (IOPMAssertionID) -> Void
 
-    init?(types: [String]) {
+    init?(types: [String], reason: String = "Toggle Presentation", client: PowerAssertionClient = .live) {
         var acquired: [IOPMAssertionID] = []
         for type in types {
-            var id: IOPMAssertionID = 0
-            let result = IOPMAssertionCreateWithName(
-                type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Toggle Presentation" as CFString, &id
-            )
-            guard result == kIOReturnSuccess else {
-                for held in acquired { IOPMAssertionRelease(held) }
+            guard let id = client.acquire(type, reason) else {
+                acquired.forEach(client.release)
                 return nil
             }
             acquired.append(id)
         }
         ids = acquired
+        release = client.release
     }
 
-    deinit {
-        for held in ids { IOPMAssertionRelease(held) }
-    }
+    deinit { ids.forEach(release) }
 }
 
 /// Finder values use the same polarity as the controller. The desktop

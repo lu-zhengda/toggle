@@ -234,6 +234,30 @@ final class ControlsReliabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testKeepAwakeRequiresBothAssertionsAndReleasesPartialAcquisition() throws {
+        let domain = "Toggle.PowerTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let controller = SystemController(sessionDefaults: defaults)
+        XCTAssertEqual(controller.keepAwakeMode, .both)
+        var requested: [String] = []
+        var released: [UInt32] = []
+        controller.powerClient = PowerAssertionClient(
+            acquire: { type, _ in
+                requested.append(type)
+                return requested.count == 1 ? 42 : nil
+            },
+            release: { released.append($0) }
+        )
+        controller.setKeepAwake(true, minutes: 30)
+        XCTAssertEqual(requested, KeepAwakeMode.systemSleep.assertionTypes + KeepAwakeMode.displaySleep.assertionTypes)
+        XCTAssertEqual(released, [42])
+        XCTAssertFalse(controller.keepAwake)
+        XCTAssertNil(controller.keepAwakeUntil)
+        XCTAssertTrue(controller.hasFailure(.keepAwake))
+    }
+
+    @MainActor
     func testKeepAwakeReconcilesExpiredDeadlineAfterSleepOrClockJump() {
         _ = NSApplication.shared
         let controller = SystemController()

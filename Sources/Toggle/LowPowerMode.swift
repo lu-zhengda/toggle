@@ -25,6 +25,12 @@ enum LowPowerMode {
     nonisolated(unsafe) private static let script = NSAppleScript(source: scriptSource)
     private static let queue = DispatchQueue(label: "com.zhengdalu.toggle.low-power-mode")
 
+    /// Some Macs list support only in the per-source profiles.
+    static func isSupported(read: ([String]) -> String = { Shell.run("/usr/bin/pmset", $0) }) -> Bool {
+        SystemParsing.lowPowerModeValue(in: read(["-g"])) != nil
+            || SystemParsing.lowPowerModeValue(in: read(["-g", "custom"])) != nil
+    }
+
     static func argument(for enabled: Bool) -> String {
         enabled ? "1" : "0"
     }
