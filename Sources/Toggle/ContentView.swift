@@ -52,7 +52,6 @@ struct ContentView: View {
                 SceneStrip(
                     scenes: scenes,
                     isInteractive: isInteractive,
-                    temporaryConflicts: Set(controller.temporary.keys),
                     onOpenDrawer: { openSceneRoute(.list) },
                     onOpenActiveOptions: { openSceneRoute(.activeOptions) },
                     onEditScene: { openSceneRoute(.editor(SceneEditorDraft(scene: $0))) },
@@ -381,7 +380,6 @@ struct ContentView: View {
         case .list:
             SceneDrawerView(
                 scenes: scenes,
-                temporaryConflicts: Set(controller.temporary.keys),
                 onBack: { closeSceneRoute() },
                 onNew: { openSceneRoute(.editor(.blank())) },
                 onEdit: { openSceneRoute(.editor(SceneEditorDraft(scene: $0))) }
@@ -397,7 +395,6 @@ struct ContentView: View {
             } else {
                 SceneDrawerView(
                     scenes: scenes,
-                    temporaryConflicts: Set(controller.temporary.keys),
                     onBack: { closeSceneRoute() },
                     onNew: { openSceneRoute(.editor(.blank())) },
                     onEdit: { openSceneRoute(.editor(SceneEditorDraft(scene: $0))) }

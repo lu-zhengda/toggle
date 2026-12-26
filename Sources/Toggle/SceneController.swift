@@ -12,6 +12,7 @@ final class SceneController: ObservableObject {
     @Published private(set) var clock = Date()
     @Published private(set) var feedback: SceneFeedback?
 
+    private let system: SystemController?
     let effects: SceneEffects
     let defaults: UserDefaults
     private let persist: Bool
@@ -34,16 +35,19 @@ final class SceneController: ObservableObject {
     }
 
     init(
+        system: SystemController? = nil,
         effects: SceneEffects = .live,
         defaults: UserDefaults = .standard,
         persist: Bool = true,
         onSystemChange: @escaping @MainActor () -> Void = {}
     ) {
+        self.system = system
         self.effects = effects
         self.defaults = defaults
         self.persist = persist
         self.onSystemChange = onSystemChange
         self.scenes = persist ? Self.loadScenes(from: defaults) : ToggleScene.starters
+        system?.sceneController = self
     }
 
     func startClockObservers() {
@@ -86,7 +90,6 @@ final class SceneController: ObservableObject {
     func activate(
         _ scene: ToggleScene,
         minutes: Int? = nil,
-        temporaryConflicts: Set<ToggleID> = [],
         now: Date = Date()
     ) async {
         guard !ending, !isBusy else { return }
@@ -100,7 +103,7 @@ final class SceneController: ObservableObject {
             return
         }
 
-        if let conflict = conflictingTemporary(for: scene, activeTemporary: temporaryConflicts) {
+        if let conflict = conflictingTemporary(for: scene) {
             let message = conflict == .presentation
                 ? "End Presentation first."
                 : "End \(conflict.title) timer first."
@@ -108,14 +111,15 @@ final class SceneController: ObservableObject {
             return
         }
 
+        let keys = editKeys(for: scene)
+        guard system?.beginSceneEdit(keys) != false else {
+            showFeedback("Setting in use. Try again.", symbol: "timer", isError: true)
+            return
+        }
         isBusy = true
         busyLabel = "Applying…"
         feedback = nil
-        defer {
-            isBusy = false
-            busyLabel = nil
-            scheduleTimer()
-        }
+        defer { finishEdit(keys) }
 
         if active != nil {
             busyLabel = "Restoring…"
@@ -187,7 +191,6 @@ final class SceneController: ObservableObject {
         }
 
         if verified && !ending {
-            onSystemChange()
             showFeedback("\(scene.name) active.", symbol: scene.symbol)
         } else {
             await restoreActiveInternal(rollback: true)
@@ -198,11 +201,17 @@ final class SceneController: ObservableObject {
         guard active != nil, !isBusy else { return }
         isBusy = true
         busyLabel = "Restoring…"
-        defer {
-            isBusy = false
-            busyLabel = nil
-            scheduleTimer()
+        let keys = editKeys()
+        /// Let a manual override finish before deciding which values still belong to us.
+        while system?.beginSceneEdit(keys) == false {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch {
+                isBusy = false
+                busyLabel = nil
+                scheduleTimer()
+                return
+            }
         }
+        defer { finishEdit(keys) }
         await restoreActiveInternal()
     }
 
@@ -253,11 +262,7 @@ final class SceneController: ObservableObject {
         while isBusy {
             do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
         }
-        if active != nil {
-            isBusy = true
-            await restoreActiveInternal()
-            isBusy = false
-        }
+        await restoreActive()
     }
 
     func dismissFeedback() {
@@ -350,7 +355,6 @@ final class SceneController: ObservableObject {
 
         active = session.needsRetry ? session : nil
         saveActiveSession()
-        onSystemChange()
         if session.needsRetry {
             showFeedback(
                 "Couldn’t restore \(session.sceneName).",
@@ -366,14 +370,25 @@ final class SceneController: ObservableObject {
         return !session.needsRetry
     }
 
-    private func conflictingTemporary(
-        for scene: ToggleScene,
-        activeTemporary: Set<ToggleID>
-    ) -> ToggleID? {
-        guard !activeTemporary.isEmpty else { return nil }
+    private func editKeys(for scene: ToggleScene? = nil) -> Set<String> {
+        let restoring = active?.entries.filter(\.shouldRestore).map(\.key) ?? []
+        let applying = scene?.systemRules.map(\.key) ?? []
+        return Set((restoring + applying).compactMap { ToggleID(rawValue: $0.rawValue)?.actionKey })
+    }
+
+    private func finishEdit(_ keys: Set<String>) {
+        system?.endSceneEdit(keys)
+        isBusy = false
+        busyLabel = nil
+        scheduleTimer()
+        onSystemChange()
+    }
+
+    private func conflictingTemporary(for scene: ToggleScene) -> ToggleID? {
+        guard let system else { return nil }
         for rule in scene.systemRules {
-            for candidate in rule.key.conflictingTemporaryIDs where activeTemporary.contains(candidate) {
-                return candidate
+            for id in rule.key.conflictingTemporaryIDs where system.temporary[id] != nil {
+                return id
             }
         }
         return nil

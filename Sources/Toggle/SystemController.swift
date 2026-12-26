@@ -129,6 +129,7 @@ final class SystemController: ObservableObject {
         return alert.runModal()
     }
     var sessionWatch: Task<Void, Never>?
+    weak var sceneController: SceneController?
     var startingSessions = Set<ToggleID>()
     var hasPendingSessions: Bool { !temporary.isEmpty || !startingSessions.isEmpty }
     var presentationPower: PowerAssertion?
@@ -711,6 +712,20 @@ final class SystemController: ObservableObject {
 
     func isBusy(_ id: ToggleID) -> Bool {
         busyActions.contains { ToggleID.control(for: $0) == id }
+    }
+
+    /// Acquire the entire set together. Several keys in one scene may
+    /// themselves share a service (for example, two Finder preferences).
+    func beginSceneEdit(_ keys: Set<String>) -> Bool {
+        guard keys.allSatisfy({ ActionGate.accepts($0, while: busyActions) }) else { return false }
+        keys.forEach { retireProbes(for: $0) }
+        busyActions.formUnion(keys)
+        return true
+    }
+
+    func endSceneEdit(_ keys: Set<String>) {
+        keys.forEach { retireProbes(for: $0) }
+        busyActions.subtract(keys)
     }
 
     func beginAction(_ key: String) -> Bool {

@@ -258,11 +258,13 @@ final class SceneTests: XCTestCase {
     }
 
     func testTemporarySessionConflictBlocksActivationCleanly() async throws {
-        let fixture = SceneFixture()
-        let controller = SceneController(effects: fixture.effects, defaults: try freshDefaults())
+        let rig = try makeLinkRig()
+        let fixture = rig.fixture
+        let controller = rig.scenes
         let share = try XCTUnwrap(controller.scenes.first { $0.id == "builtin.share" })
-
-        await controller.activate(share, temporaryConflicts: [.presentation])
+        await rig.controller.startSession(.presentation, until: Date().addingTimeInterval(900))
+        fixture.writes.removeAll()
+        await controller.activate(share)
         XCTAssertNil(controller.active)
         XCTAssertTrue(fixture.writes.isEmpty)
         XCTAssertEqual(controller.feedback?.message, "End Presentation first.")
@@ -623,7 +625,7 @@ final class SceneTests: XCTestCase {
             sessionDefaults: defaults,
             energy: EnergyMonitor(source: .inert, defaults: defaults)
         )
-        let scenes = SceneController(effects: fixture.effects, defaults: defaults)
+        let scenes = SceneController(system: controller, effects: fixture.effects, defaults: defaults)
         func isOn(_ key: SceneSettingKey) -> @Sendable () -> Bool {
             { DispatchQueue.main.sync { MainActor.assumeIsolated { fixture.values[key] == .bool(true) } } }
         }
@@ -634,6 +636,37 @@ final class SceneTests: XCTestCase {
             RefreshProbe(key: "desktopIcons") { .desktopIconsVisible(!noIcons()) },
         ])
         return LinkRig(fixture: fixture, scenes: scenes, controller: controller, runner: runner)
+    }
+
+    func testActivationChecksLiveTimersEvenIfPanelWasRenderedEarlier() async throws {
+        let rig = try makeLinkRig()
+        let focus = try XCTUnwrap(rig.scenes.scene(withID: "builtin.focus"))
+        await rig.controller.startSession(.darkMode, until: Date().addingTimeInterval(900))
+        await rig.scenes.activate(focus)
+        XCTAssertNil(rig.scenes.active)
+        XCTAssertEqual(rig.fixture.writes.map(\.0), [.darkMode])
+        await rig.controller.finishSessions()
+    }
+
+    func testSceneCannotOverlapAnInFlightSiblingAction() async throws {
+        let rig = try makeLinkRig()
+        let share = try XCTUnwrap(rig.scenes.scene(withID: "builtin.share"))
+        XCTAssertTrue(rig.controller.beginAction("hiddenFiles"))
+        await rig.scenes.activate(share)
+        XCTAssertNil(rig.scenes.active)
+        XCTAssertTrue(rig.fixture.writes.isEmpty)
+        rig.controller.finishAction("hiddenFiles", success: true, successMessage: "", failureMessage: "")
+    }
+
+    func testDeferredPanelTimerChecksLiveSceneAtExecution() async throws {
+        let rig = try makeLinkRig()
+        let focus = try XCTUnwrap(rig.scenes.scene(withID: "builtin.focus"))
+        await rig.scenes.activate(focus)
+        rig.controller.darkMode = true
+        await rig.controller.startSession(.darkMode, until: Date().addingTimeInterval(900))
+        XCTAssertTrue(rig.controller.temporary.isEmpty)
+        XCTAssertEqual(rig.fixture.values[.darkMode], .bool(true))
+        await rig.scenes.restoreActive()
     }
 
     func testLinkWaitsUntilASceneFinishesApplyingOrRestoring() async throws {
@@ -700,7 +733,7 @@ final class SceneTests: XCTestCase {
         try await rig.run("toggle://dark-mode/on?minutes=30")
         XCTAssertNotNil(rig.controller.temporary[.darkMode])
         let focus = try XCTUnwrap(rig.scenes.scene(withID: "builtin.focus"))
-        await rig.scenes.activate(focus, temporaryConflicts: Set(rig.controller.temporary.keys))
+        await rig.scenes.activate(focus)
         XCTAssertNil(rig.scenes.active)
         XCTAssertEqual(rig.scenes.feedback?.message, "End Dark Mode timer first.")
     }
@@ -986,7 +1019,7 @@ final class SceneTests: XCTestCase {
                 size: NSSize(width: ContentView.width, height: 600)
             )
             try assertRendersCleanly(
-                SceneDrawerView(scenes: scenes, temporaryConflicts: [], onBack: {}, onNew: {}, onEdit: { _ in })
+                SceneDrawerView(scenes: scenes, onBack: {}, onNew: {}, onEdit: { _ in })
                     .padding(12)
                     .frame(width: ContentView.width)
                     .environment(\.colorScheme, scheme),
@@ -1019,7 +1052,6 @@ final class SceneTests: XCTestCase {
                 SceneStrip(
                     scenes: scenes,
                     isInteractive: false,
-                    temporaryConflicts: [],
                     onOpenDrawer: {},
                     onOpenActiveOptions: {},
                     onEditScene: { _ in },
