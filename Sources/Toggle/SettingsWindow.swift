@@ -57,13 +57,9 @@ final class SettingsWindowPresenter: NSObject, NSWindowDelegate {
 
     private(set) var window: NSWindow?
     private var session = SettingsSession()
-    private var controller: SystemController?
-    private var panel: TogglePanelModel?
 
     func show(controller: SystemController, panel: TogglePanelModel) {
         let fronting = session.open()
-        self.controller = controller
-        self.panel = panel
         let window = self.window ?? makeWindow(controller: controller, panel: panel)
         self.window = window
         apply(fronting, to: window)

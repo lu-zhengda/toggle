@@ -44,10 +44,9 @@ enum EnergyAttribution {
 
     static func tally(from earlier: ProcessSnapshot, to later: ProcessSnapshot, apps: [RunningAppInfo]) -> EnergyTally {
         let appsByPID = Dictionary(apps.map { ($0.pid, $0) }) { first, _ in first }
-        var owners: [pid_t: EnergyOwner] = [:]
         var tally = EnergyTally()
         for sample in later.samples.values {
-            let owner = owner(of: sample.pid, in: later, apps: appsByPID, known: &owners)
+            let owner = owner(of: sample.pid, in: later, apps: appsByPID)
             tally.joules[owner, default: 0] += Double(spent(by: sample, since: earlier)) / 1_000_000_000
         }
         return tally
@@ -142,25 +141,21 @@ enum EnergyAttribution {
     private static func owner(
         of pid: pid_t,
         in snapshot: ProcessSnapshot,
-        apps: [pid_t: RunningAppInfo],
-        known: inout [pid_t: EnergyOwner]
+        apps: [pid_t: RunningAppInfo]
     ) -> EnergyOwner {
-        if let owner = known[pid] { return owner }
         let chain = ancestry(of: pid, in: snapshot)
-        var owner = EnergyOwner.system
         let agent = chain.first { AgentCatalog.agentName(forProcess: $0.name) != nil && apps[$0.pid] == nil }
         if let name = agent.flatMap({ AgentCatalog.agentName(forProcess: $0.name) }) {
-            owner = .agent(name)
+            return .agent(name)
         } else if let sample = snapshot.samples[pid] {
             let candidates = [sample.responsible] + chain.map(\.pid)
             if let app = candidates.lazy.compactMap({ apps[$0] }).first(where: { !$0.background }),
                let root = snapshot.samples[app.pid],
                names(app, ProcessIdentity(pid: app.pid, started: root.started)) {
-                owner = .app(ProcessIdentity(pid: app.pid, started: root.started))
+                return .app(ProcessIdentity(pid: app.pid, started: root.started))
             }
         }
-        known[pid] = owner
-        return owner
+        return .system
     }
 
     /// An app entry whose process was checked must be about this very process,

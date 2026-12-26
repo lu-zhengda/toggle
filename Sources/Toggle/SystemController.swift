@@ -658,12 +658,10 @@ final class SystemController: ObservableObject {
 
     nonisolated private struct GitHubRelease: Decodable {
         let tagName: String
-        let name: String?
         let htmlURL: URL
 
         enum CodingKeys: String, CodingKey {
             case tagName = "tag_name"
-            case name
             case htmlURL = "html_url"
         }
 

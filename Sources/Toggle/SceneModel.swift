@@ -42,11 +42,6 @@ enum SceneValue: Codable, Equatable, Hashable, Sendable {
         if case .bool(let value) = self { return value }
         return nil
     }
-
-    var stringValue: String? {
-        if case .string(let value) = self { return value }
-        return nil
-    }
 }
 
 /// Reversible macOS settings that a scene can snapshot and cleanly restore.
@@ -304,10 +299,6 @@ struct ActiveSceneSession: Codable, Equatable, Sendable {
 
     var needsRetry: Bool {
         entries.contains(where: \.needsRetry)
-    }
-
-    var changedCount: Int {
-        entries.filter(\.shouldRestore).count + (holdKeepAwake ? 1 : 0)
     }
 
     func statusText(now: Date) -> String {
