@@ -169,7 +169,7 @@ final class SystemController: ObservableObject {
     private var keepAwakePower: PowerAssertion?
     private var keepAwakeTimer: DispatchWorkItem?
     private var keepAwakeWatch: Task<Void, Never>?
-    private var refreshGeneration = 0
+    private var deferredNotifications: [String: RefreshProbe] = [:]
     private var probeEpoch = ProbeEpoch()
     private var settingsRefresh = SettingsRefresh()
     private var feedbackTask: Task<Void, Never>?
@@ -217,25 +217,19 @@ final class SystemController: ObservableObject {
     /// them, and a hung system service must not retain the controller.
     @discardableResult
     func refresh(probes: [RefreshProbe]? = nil) -> [Task<Void, Never>] {
-        refreshGeneration += 1
-        return startReads(probes ?? liveProbes(), generation: refreshGeneration)
+        refreshTargeted(probes ?? liveProbes())
     }
 
     /// A notification supersedes reads of the same key only.
     @discardableResult
     func refreshTargeted(_ probes: [RefreshProbe]) -> [Task<Void, Never>] {
-        startReads(probes, generation: nil)
-    }
-
-    private func startReads(_ probes: [RefreshProbe], generation: Int?) -> [Task<Void, Never>] {
         probes.map { probe in
             let key = probe.key
             let epoch = probeEpoch.beginRead(key)
             let read = probe.read
             return Task { @MainActor [weak self] in
                 let finding = await Self.offMain(read)
-                guard let self, generation == nil || generation == self.refreshGeneration,
-                      self.probeEpoch.accepts(key: key, captured: epoch) else { return }
+                guard let self, self.probeEpoch.accepts(key: key, captured: epoch) else { return }
                 if case .unreadable = finding { return }
                 self.apply(finding)
                 self.reconcileTemporaryChange(key: key)
@@ -258,8 +252,16 @@ final class SystemController: ObservableObject {
         }
         let snapshot = probeEpoch
         /// Read device availability and state together, under one timeout.
+        let audio = probes == nil ? (id == .micMute ? inputAudio : id == .mute ? outputAudio : nil) : nil
         let worker = Task.detached {
-            await Self.offMain { required.map { $0.read() } }
+            await Self.offMain { () -> [RefreshFinding] in
+                guard let audio else { return required.map { $0.read() } }
+                let state = audio.snapshot()
+                if id == .micMute {
+                    return [.audioInput(devices: state.devices, current: state.current), .micMute(state.mute)]
+                }
+                return [.audio(devices: state.devices, current: state.current), .mute(state.mute)]
+            }
         }
         let outcome = await ProbeTiming.first(of: worker, timeoutNanoseconds: timeoutNanoseconds)
         guard ActionGate.accepts(key, while: busyActions),
@@ -275,32 +277,50 @@ final class SystemController: ObservableObject {
         return .current
     }
 
+    /// A notification may arrive after the action sampled its result but
+    /// before it publishes. Read once after the last conflicting edit ends.
+    func systemChanged(_ probes: [RefreshProbe]) {
+        var ready: [RefreshProbe] = []
+        for probe in probes {
+            if busyActions.contains(probe.key) {
+                deferredNotifications[probe.key] = probe
+            } else {
+                ready.append(probe)
+            }
+        }
+        refreshTargeted(ready)
+    }
+
+    private func resumeNotifications(for keys: Set<String>) {
+        refreshTargeted(keys.compactMap { deferredNotifications.removeValue(forKey: $0) })
+    }
+
     func startMonitoring() {
         guard monitor == nil else { return }
         let monitor = SystemMonitor(handlers: SystemMonitor.Handlers(
             onDarkMode: { [weak self] in
-                self?.refreshTargeted([RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) }])
+                self?.systemChanged([RefreshProbe(key: "darkMode") { SessionEffects.probe(.darkMode) }])
             },
             onAudioOutput: { [weak self] in self?.refreshOutput() },
             onAudioInput: { [weak self] in self?.refreshInput() },
             onAudioInputCoverage: { [weak self] in self?.micMuteObserved = $0 },
             onLowPower: { [weak self] in
-                self?.refreshTargeted([
+                self?.systemChanged([
                     RefreshProbe(key: "lowPower") {
                         .lowPower(enabled: Self.readLowPowerMode(), available: LowPowerMode.isSupported())
                     },
                 ])
             },
             onDisplays: { [weak self] in
-                self?.refreshTargeted([
+                self?.systemChanged([
                     RefreshProbe(key: "trueTone") {
                         .trueTone(enabled: TrueTone.isEnabled(), available: TrueTone.isAvailable)
                     },
-                    RefreshProbe(key: "nightShift") { .nightShift(NightShift.isEnabled()) },
+                    RefreshProbe(key: "nightShift") { NightShift.isEnabled().map(RefreshFinding.nightShift) ?? .unreadable },
                 ])
             },
             onWiFi: { [weak self] in
-                self?.refreshTargeted([
+                self?.systemChanged([
                     RefreshProbe(key: "wifi") {
                         let wifi = WiFiPower.state()
                         return .wifi(isOn: wifi.isOn, available: wifi.available, networkName: wifi.networkName)
@@ -310,7 +330,7 @@ final class SystemController: ObservableObject {
             onBluetooth: { [weak self] in
                 guard let self else { return }
                 let preferred = self.airPodsPreferredID
-                self.refreshTargeted([
+                self.systemChanged([
                     RefreshProbe(key: "bluetooth") { .bluetooth(BluetoothPower.isOn()) },
                     RefreshProbe(key: "airPods") {
                         .airPods(AirPods.status(preferredID: preferred), preferredID: preferred)
@@ -318,7 +338,7 @@ final class SystemController: ObservableObject {
                 ])
             },
             onFocus: { [weak self] in
-                self?.refreshTargeted([
+                self?.systemChanged([
                     RefreshProbe(key: "doNotDisturb") { .focus(FocusMode.currentState()) },
                 ])
             }
@@ -351,7 +371,7 @@ final class SystemController: ObservableObject {
             RefreshProbe(key: "fileExtensions") { readFileExtensions().map(RefreshFinding.fileExtensions) ?? .unreadable },
             RefreshProbe(key: "dock") { readDockAutohide().map(RefreshFinding.dockAutohide) ?? .unreadable },
             RefreshProbe(key: "stageManager") { readStageManager().map(RefreshFinding.stageManager) ?? .unreadable },
-            RefreshProbe(key: "nightShift") { .nightShift(NightShift.isEnabled()) },
+            RefreshProbe(key: "nightShift") { NightShift.isEnabled().map(RefreshFinding.nightShift) ?? .unreadable },
             RefreshProbe(key: "trueTone") { .trueTone(enabled: TrueTone.isEnabled(), available: TrueTone.isAvailable) },
             RefreshProbe(key: "wifi") {
                 let wifi = WiFiPower.state()
@@ -361,7 +381,7 @@ final class SystemController: ObservableObject {
             RefreshProbe(key: "airPods") {
                 .airPods(AirPods.status(preferredID: preferredAirPodsID), preferredID: preferredAirPodsID)
             },
-            RefreshProbe(key: "airDrop") { .airDrop(readAirDrop()) },
+            RefreshProbe(key: "airDrop") { SystemPreferences.readAirDrop().map(RefreshFinding.airDrop) ?? .unreadable },
             RefreshProbe(key: "lowPower") {
                 .lowPower(enabled: readLowPowerMode(), available: LowPowerMode.isSupported())
             },
@@ -663,6 +683,7 @@ final class SystemController: ObservableObject {
     func endSceneEdit(_ keys: Set<String>) {
         keys.forEach { retireProbes(for: $0) }
         busyActions.subtract(keys)
+        resumeNotifications(for: keys)
     }
 
     func beginAction(_ key: String) -> Bool {
@@ -682,6 +703,7 @@ final class SystemController: ObservableObject {
     private func endAction(_ key: String) {
         retireProbes(for: key)
         busyActions.remove(key)
+        resumeNotifications(for: [key])
         reconcileTemporaryChange(key: key)
     }
 
@@ -1102,8 +1124,7 @@ final class SystemController: ObservableObject {
                 guard let self else { return }
                 guard self.confirmBluetoothOff(summary, fromLink: fromLink) else {
                     onCancel?()
-                    self.retireProbes(for: "bluetooth")
-                    self.busyActions.remove("bluetooth")
+                    self.endAction("bluetooth")
                     return
                 }
                 self.performBluetoothChange(target)
@@ -1386,8 +1407,7 @@ final class SystemController: ObservableObject {
             guard let self else { return }
 
             self.lowPowerMode = actual
-            self.retireProbes(for: "lowPower")
-            self.busyActions.remove("lowPower")
+            self.endAction("lowPower")
             switch result {
             case .success where actual == target:
                 self.showFeedback(
@@ -1459,24 +1479,16 @@ final class SystemController: ObservableObject {
             if result.success {
                 reloadSucceeded = await SystemPreferences.reloadSharingDaemon()
             }
-            let actual = await Self.offMain { Self.readAirDrop() }
+            let actual = await Self.offMain { SystemPreferences.readAirDrop() }
             guard let self else { return }
-            self.airDropMode = result.success ? actual : previous
+            self.airDropMode = actual ?? previous
             self.finishAction(
                 "airDrop",
                 success: reloadSucceeded && actual == mode,
-                successMessage: "AirDrop: \(actual).",
+                successMessage: "AirDrop: \(mode).",
                 failureMessage: "Couldn’t change AirDrop visibility."
             )
         }
-    }
-
-    nonisolated private static func readAirDrop() -> String {
-        guard let value = SystemPreferences.readString(domain: "com.apple.sharingd", key: "DiscoverableMode"),
-              Self.airDropModes.contains(value) else {
-            return "Off"
-        }
-        return value
     }
 
     // MARK: - Momentary actions

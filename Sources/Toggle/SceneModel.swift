@@ -83,6 +83,10 @@ enum SceneSettingKey: String, Codable, CaseIterable, Hashable, Sendable, Identif
         }
     }
 
+    var requiresReload: Bool {
+        isFinderPreference || self == .dockAutohide || self == .stageManager || self == .airDrop
+    }
+
     /// Temporary single-control sessions that share the same underlying preference.
     var conflictingTemporaryIDs: [ToggleID] {
         switch self {
@@ -270,6 +274,7 @@ struct SceneSnapshotEntry: Codable, Equatable, Sendable {
     var applied: SceneValue
     var targetID: String?
     var needsRetry = false
+    var reloadPending: Bool?
 
     var shouldRestore: Bool { original != applied }
 

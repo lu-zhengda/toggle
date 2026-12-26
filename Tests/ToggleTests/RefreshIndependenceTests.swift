@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Toggle
 
@@ -137,20 +138,36 @@ final class RefreshIndependenceTests: XCTestCase {
         XCTAssertFalse(controller.muted)
     }
 
-    func testActionEndRetiresOverlappingReads() throws {
-        let source = try String(contentsOf: controllerSource(), encoding: .utf8)
-        XCTAssertTrue(source.contains("func retireProbes(for key: String)"))
-        XCTAssertTrue(source.contains("self.retireProbes(for: \"lowPower\")"))
-        XCTAssertTrue(source.contains("self.retireProbes(for: \"bluetooth\")"))
-        let lowPower = source.range(of: "self.lowPowerMode = actual")
-        let retire = source.range(of: "self.retireProbes(for: \"lowPower\")")
-        let clear = source.range(of: "self.busyActions.remove(\"lowPower\")")
-        guard let lowPower, let retire, let clear else {
-            XCTFail("low power completion should retire probes before clearing busy")
-            return
+    @MainActor
+    func testNotificationsDuringEditsAreCoalescedAndReadAfterRelease() async {
+        for key in ["lowPower", "bluetooth", "darkMode"] {
+            let controller = SystemController()
+            XCTAssertTrue(controller.beginAction(key))
+            controller.systemChanged([RefreshProbe(key: key) {
+                XCTFail("A superseded notification ran")
+                return .unreadable
+            }])
+            let published = expectation(description: key)
+            let publisher: Published<Bool>.Publisher
+            let finding: RefreshFinding
+            switch key {
+            case "lowPower":
+                publisher = controller.$lowPowerMode
+                finding = .lowPower(enabled: true, available: true)
+            case "bluetooth":
+                publisher = controller.$bluetooth
+                finding = .bluetooth(true)
+            default:
+                publisher = controller.$darkMode
+                finding = .darkMode(true)
+            }
+            let observation = publisher.dropFirst().sink { if $0 { published.fulfill() } }
+            controller.systemChanged([RefreshProbe(key: key) { finding }])
+            controller.finishAction(key, success: true, successMessage: "", failureMessage: "")
+            await fulfillment(of: [published], timeout: 2)
+            observation.cancel()
+            XCTAssertTrue(controller.busyActions.isEmpty)
         }
-        XCTAssertLessThan(lowPower.lowerBound, retire.lowerBound)
-        XCTAssertLessThan(retire.lowerBound, clear.lowerBound)
     }
 
     @MainActor
@@ -162,19 +179,6 @@ final class RefreshIndependenceTests: XCTestCase {
         await reads[0].value
         XCTAssertFalse(controller.darkMode)
     }
-}
-
-private func controllerSource() throws -> URL {
-    var url = URL(fileURLWithPath: #filePath)
-    while url.path != "/" {
-        let candidate = url.appendingPathComponent("Sources/Toggle/SystemController.swift")
-        if FileManager.default.fileExists(atPath: candidate.path) {
-            return candidate
-        }
-        url.deleteLastPathComponent()
-    }
-    struct MissingController: Error {}
-    throw MissingController()
 }
 
 final class ProbeHold: @unchecked Sendable {

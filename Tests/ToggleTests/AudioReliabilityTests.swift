@@ -215,6 +215,21 @@ final class AudioReliabilityTests: XCTestCase {
         XCTAssertTrue(controller.busyActions.isEmpty)
     }
 
+    func testFreshMuteReadPairsTheDeviceWithItsOwnState() async throws {
+        for input in [true, false] {
+            let audio = SimulatedAudio(channels: [micA: [false], micB: [true]])
+            let controller = makeController(audio, defaults: try makeDefaults())
+            let next = micB
+            audio.onRead { _ in audio.setDefault(next) }
+            defer { audio.onRead(nil) }
+            let result = await controller.fresh(input ? .micMute : .mute)
+            XCTAssertEqual(result, .current)
+            XCTAssertEqual(input ? controller.audioInputID : controller.audioOutputID, next)
+            XCTAssertTrue(input ? controller.micMuted : controller.muted)
+            XCTAssertTrue(audio.writes.isEmpty)
+        }
+    }
+
     // MARK: - Device change during a selection
 
     func testDeviceChangeDuringSelectionNeverLeavesALiveMicrophoneMarkedMuted() async throws {

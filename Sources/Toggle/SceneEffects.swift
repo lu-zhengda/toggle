@@ -52,6 +52,7 @@ struct SceneEffects: Sendable {
     var snapshot: @Sendable (SceneSettingKey) async -> SceneReadResult
     var read: @Sendable (SceneSettingKey, String?) async -> SceneValue?
     var write: @Sendable (SceneSettingKey, SceneValue, String?, Bool) async -> Bool
+    var reloadService: @Sendable (SceneSettingKey) async -> Bool = { _ in true }
     var reloadFinder: @Sendable () async -> Bool
     var power: @MainActor @Sendable (String) -> PowerAssertion? = { _ in
         PowerAssertion(types: KeepAwakeMode.both.assertionTypes)
@@ -100,7 +101,7 @@ struct SceneEffects: Sendable {
     static let live = makeLive()
 
     static func makeLive(audio: SceneAudioAccess = .live) -> SceneEffects {
-        SceneEffects(
+        var effects = SceneEffects(
             isAvailable: { key in
                 switch key {
                 case .nightShift: NightShift.isAvailable
@@ -121,6 +122,8 @@ struct SceneEffects: Sendable {
                 await LiveSceneBridge.reloadProcess(bundleID: "com.apple.finder", name: "Finder")
             }
         )
+        effects.reloadService = { key in await LiveSceneBridge.reloadService(key) }
+        return effects
     }
 }
 
@@ -211,7 +214,7 @@ enum LiveSceneBridge {
             }
         case .nightShift:
             guard NightShift.isAvailable else { return nil }
-            return await offMain { .bool(NightShift.isEnabled()) }
+            return await offMain { NightShift.isEnabled().map(SceneValue.bool) }
         case .trueTone:
             guard TrueTone.isAvailable else { return nil }
             return await offMain { .bool(TrueTone.isEnabled()) }
@@ -225,15 +228,7 @@ enum LiveSceneBridge {
                 }
             }
         case .airDrop:
-            return await offMain {
-                CFPreferencesAppSynchronize("com.apple.sharingd" as CFString)
-                let raw = CFPreferencesCopyAppValue(
-                    "DiscoverableMode" as CFString,
-                    "com.apple.sharingd" as CFString
-                ) as? String
-                let mode = raw.flatMap { SystemController.airDropModes.contains($0) ? $0 : nil } ?? "Off"
-                return .string(mode)
-            }
+            return await offMain { SystemPreferences.readAirDrop().map(SceneValue.string) }
         case .keepAwake:
             return nil
         }
@@ -285,7 +280,7 @@ enum LiveSceneBridge {
                 timeout: 5
             ).success
             guard wrote else { return false }
-            return reload ? await reloadProcess(bundleID: "com.apple.dock", name: "Dock") : true
+            return reload ? await reloadService(key) : true
         case (.stageManager, .bool(let enabled)):
             let wrote = await Shell.execute(
                 "/usr/bin/defaults",
@@ -293,7 +288,7 @@ enum LiveSceneBridge {
                 timeout: 5
             ).success
             guard wrote else { return false }
-            return reload ? await reloadProcess(bundleID: "com.apple.WindowManager", name: "WindowManager") : true
+            return reload ? await reloadService(key) : true
         case (.nightShift, .bool(let enabled)):
             guard NightShift.isAvailable else { return false }
             return await offMain { NightShift.setEnabled(enabled) }
@@ -319,9 +314,18 @@ enum LiveSceneBridge {
                 timeout: 5
             ).success
             guard wrote else { return false }
-            return reload ? await SystemPreferences.reloadSharingDaemon() : true
+            return reload ? await reloadService(key) : true
         default:
             return false
+        }
+    }
+
+    static func reloadService(_ key: SceneSettingKey) async -> Bool {
+        switch key {
+        case .dockAutohide: await reloadProcess(bundleID: "com.apple.dock", name: "Dock")
+        case .stageManager: await reloadProcess(bundleID: "com.apple.WindowManager", name: "WindowManager")
+        case .airDrop: await SystemPreferences.reloadSharingDaemon()
+        default: false
         }
     }
 

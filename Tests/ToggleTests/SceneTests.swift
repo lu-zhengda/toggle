@@ -21,6 +21,9 @@ private final class SceneFixture {
     var unreadable: Set<SceneSettingKey> = []
     var failingWrites: Set<SceneSettingKey> = []
     var writes: [(SceneSettingKey, SceneValue, Bool)] = []
+    var journal: UserDefaults?
+    var checkpoints: [Data] = []
+    var reloads: [SceneSettingKey] = []
     var finderReloads = 0
     var finderReloadFails = false
     var powerAvailable = true
@@ -47,6 +50,7 @@ private final class SceneFixture {
     }
 
     private func write(_ key: SceneSettingKey, value: SceneValue, reload: Bool) async -> Bool {
+        if let data = journal?.data(forKey: ActiveSceneSession.storageKey) { checkpoints.append(data) }
         writes.append((key, value, reload))
         if writeDelay > 0 { try? await Task.sleep(nanoseconds: writeDelay) }
         guard !failingWrites.contains(key) else { return false }
@@ -302,12 +306,125 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(controller.feedback?.isError, true)
     }
 
+    func testEverySceneSettingRestoresOrRetainsExactlyTheUnreadableChange() async throws {
+        let defaults = try freshDefaults()
+        for key in SceneSettingKey.allCases where key != .keepAwake {
+            for original in key.choices {
+                for target in key.choices {
+                    let fixture = SceneFixture()
+                    fixture.values[key] = original
+                    let controller = SceneController(effects: fixture.effects, defaults: defaults)
+                    var scene = ToggleScene.starters[0]
+                    scene.rules = [SceneRule(key: key, target: target)]
+                    await controller.activate(scene, minutes: 0)
+                    XCTAssertEqual(fixture.values[key], target)
+                    XCTAssertEqual(fixture.writes.count, original == target ? 0 : 1)
+                    fixture.unreadable.insert(key)
+                    await controller.restoreActive()
+                    let pending = controller.active?.entries.filter(\.needsRetry).map(\.key) ?? []
+                    XCTAssertEqual(pending, original == target ? [] : [key])
+                    fixture.unreadable.remove(key)
+                    let recovery = SceneController(effects: fixture.effects, defaults: defaults)
+                    await recovery.recoverScene()
+                    XCTAssertEqual(fixture.values[key], original)
+                    XCTAssertEqual(fixture.writes.count, original == target ? 0 : 2)
+                    XCTAssertNil(recovery.active)
+                    XCTAssertNil(defaults.data(forKey: ActiveSceneSession.storageKey))
+                }
+            }
+        }
+    }
+
+    func testServiceRetryDoesNotReplayThePreferenceWrite() async throws {
+        for key in [SceneSettingKey.dockAutohide, .stageManager, .airDrop] {
+            let fixture = SceneFixture()
+            var effects = fixture.effects
+            effects.reloadService = { service in
+                await MainActor.run {
+                    fixture.reloads.append(service)
+                    return fixture.reloads.count == 2
+                }
+            }
+            let controller = SceneController(effects: effects, defaults: try freshDefaults())
+            var scene = ToggleScene.starters[0]
+            scene.rules = [SceneRule(key: key, target: try XCTUnwrap(key.choices.first))]
+            await controller.activate(scene)
+            await controller.restoreActive()
+            XCTAssertEqual(controller.active?.needsRetry, true)
+            await controller.restoreActive()
+            XCTAssertNil(controller.active)
+            XCTAssertEqual(fixture.reloads, [key, key])
+            XCTAssertEqual(fixture.writes.count, 2)
+        }
+    }
+
+    func testRecoveryOwnsOnlyAttemptedWritesAtEveryInterruption() async throws {
+        for scene in ToggleScene.starters {
+            let fixture = SceneFixture()
+            let baseline = fixture.values
+            let defaults = try freshDefaults()
+            fixture.journal = defaults
+            let controller = SceneController(effects: fixture.effects, defaults: defaults)
+            await controller.activate(scene)
+            await controller.restoreActive()
+            let keys = scene.systemRules.map(\.key)
+            XCTAssertEqual(fixture.checkpoints.count, keys.count * 2)
+            for (index, data) in fixture.checkpoints.enumerated() {
+                let pending = index < keys.count ? Array(keys.prefix(index + 1)) : Array(keys.dropFirst(index - keys.count))
+                let restored = SceneFixture()
+                for rule in scene.systemRules { restored.values[rule.key] = rule.target }
+                defaults.set(data, forKey: ActiveSceneSession.storageKey)
+                let recovery = SceneController(effects: restored.effects, defaults: defaults)
+                await recovery.recoverScene()
+                XCTAssertEqual(restored.writes.map(\.0), pending, "\(scene.name) write \(index)")
+                for rule in scene.systemRules {
+                    XCTAssertEqual(restored.values[rule.key], pending.contains(rule.key) ? baseline[rule.key] : rule.target)
+                }
+            }
+        }
+    }
+
+    func testApplyDoesNotClaimAnExternalChangeDuringAnEarlierWrite() async throws {
+        let fixture = SceneFixture()
+        var effects = fixture.effects
+        effects.write = { key, value, target, reload in
+            if key == .darkMode { await MainActor.run { fixture.values[.mute] = .bool(true) } }
+            return await fixture.effects.write(key, value, target, reload)
+        }
+        let controller = SceneController(effects: effects, defaults: try freshDefaults())
+        await controller.activate(try XCTUnwrap(controller.scene(withID: "builtin.focus")))
+        XCTAssertNil(controller.active)
+        XCTAssertEqual(fixture.writes.map(\.0), [.darkMode, .darkMode])
+        XCTAssertEqual(fixture.values[.mute], .bool(true))
+    }
+
+    func testFinderReloadFailureSurvivesRelaunchWithoutRewritingAnOverride() async throws {
+        let fixture = SceneFixture()
+        let defaults = try freshDefaults()
+        let controller = SceneController(effects: fixture.effects, defaults: defaults)
+        await controller.activate(try XCTUnwrap(controller.scene(withID: "builtin.share")))
+        fixture.finderReloadFails = true
+        await controller.restoreActive()
+        XCTAssertEqual(controller.active?.entries.filter(\.needsRetry).map(\.key), [.hideDesktopIcons])
+        XCTAssertEqual(controller.feedback?.canRetry, true)
+        fixture.values[.hideDesktopIcons] = .bool(true)
+        fixture.finderReloadFails = false
+        fixture.writes.removeAll()
+        let recovered = SceneController(effects: fixture.effects, defaults: defaults)
+        await recovered.recoverScene()
+        XCTAssertEqual(fixture.finderReloads, 3)
+        XCTAssertTrue(fixture.writes.isEmpty)
+        XCTAssertNil(recovered.active)
+    }
+
     func testFailedActivationPreservesAnInterveningAirDropChoice() async throws {
         let fixture = SceneFixture()
         var effects = fixture.effects
         effects.read = { key, _ in
             await MainActor.run {
-                if key == .airDrop { fixture.values[key] = .string("Everyone") }
+                if key == .airDrop, fixture.writes.contains(where: { $0.0 == key }) {
+                    fixture.values[key] = .string("Everyone")
+                }
                 return fixture.values[key]
             }
         }
@@ -323,7 +440,7 @@ final class SceneTests: XCTestCase {
         let fixture = SceneFixture()
         var effects = fixture.effects
         effects.read = { key, _ in
-            if key == .airDrop { return nil }
+            if key == .airDrop, await MainActor.run(body: { fixture.writes.contains { $0.0 == key } }) { return nil }
             return await fixture.effects.read(key, nil)
         }
         let defaults = try freshDefaults()

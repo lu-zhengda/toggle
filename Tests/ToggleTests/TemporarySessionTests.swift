@@ -12,12 +12,18 @@ private final class SessionFixture {
     var readDelay: UInt64 = 0
     var writeDelay: UInt64 = 0
     var powerAvailable = true
+    var reloads = 0
+    var canReload = true
 
     var effects: SessionEffects {
         SessionEffects(
             read: { id in await self.read(id) },
             write: { id, value in await self.write(id, value: value) },
-            power: { self.powerAvailable ? PowerAssertion(types: []) : nil }
+            power: { self.powerAvailable ? PowerAssertion(types: []) : nil },
+            reloadFinder: { await MainActor.run {
+                self.reloads += 1
+                return self.canReload
+            } }
         )
     }
 
@@ -52,6 +58,48 @@ final class TemporarySessionTests: XCTestCase {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         XCTAssertTrue(controller.busyActions.isEmpty)
+    }
+
+    func testExternalChangeDuringSiblingFinderEditRetiresTimer() async throws {
+        let fixture = SessionFixture()
+        let controller = try makeController(fixture)
+        await controller.startSession(.hiddenFiles, until: later)
+        XCTAssertTrue(controller.beginAction("fileExtensions"))
+        fixture.values[.hiddenFiles] = false
+        await controller.refreshTargeted([RefreshProbe(key: "hiddenFiles") { .hiddenFiles(false) }])[0].value
+        controller.finishAction("fileExtensions", success: true, successMessage: "", failureMessage: "")
+        XCTAssertNil(controller.temporary[.hiddenFiles])
+        fixture.values[.hiddenFiles] = true
+        await controller.finishSessions()
+        XCTAssertEqual(fixture.writes, [true])
+    }
+
+    func testQuitCannotStartAnotherTimerWhileScenesAreRestoring() async throws {
+        let fixture = SessionFixture()
+        let controller = try makeController(fixture)
+        await controller.finishSessions(terminating: true)
+        await controller.startSession(.darkMode, until: later)
+        XCTAssertTrue(fixture.writes.isEmpty)
+        XCTAssertFalse(controller.hasPendingSessions)
+    }
+
+    func testReloadOnlyRetryAfterExpiryPreservesNewFinderChoice() async throws {
+        for setting in [TemporarySetting.presentation, .hiddenFiles, .hideDesktopIcons] {
+            let fixture = SessionFixture()
+            let controller = try makeController(fixture)
+            await controller.startSession(setting, until: later)
+            fixture.canReload = false
+            await controller.checkSessionDeadlines(now: later.addingTimeInterval(1))
+            XCTAssertEqual(controller.temporary[setting.id]?.needsRetry, true)
+            XCTAssertNil(controller.presentationPower)
+            fixture.values[setting.preference] = true
+            fixture.canReload = true
+            let recovered = SystemController(sessionEffects: fixture.effects, sessionDefaults: controller.sessionDefaults)
+            await recovered.recoverSessions()
+            XCTAssertEqual(fixture.reloads, 3)
+            XCTAssertEqual(fixture.writes, [true, false])
+            XCTAssertFalse(recovered.hasPendingSessions)
+        }
     }
 
     func testTimerExtendsWithoutReapplyingAndRestoresAtDeadline() async throws {
