@@ -28,14 +28,30 @@ if [[ ! "${VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; 
     fail "TOGGLE_VERSION must be MAJOR.MINOR.PATCH without leading zeros (got: ${VERSION})"
 fi
 
-if [ "${SIGNING_IDENTITY}" != "-" ] \
-    && ! security find-identity -v -p codesigning \
-        | grep -Fq "\"${SIGNING_IDENTITY}\""; then
-    if [ -n "${TOGGLE_CODESIGN_IDENTITY+x}" ]; then
+# Renewed certificates can share a common name. Pass codesign a fingerprint,
+# taking the first exact match in keychain order unless a fingerprint is pinned.
+resolve_signing_identity() {
+    local identities index fingerprint name
+    identities=$(security find-identity -v -p codesigning) || return 1
+    while read -r index fingerprint name; do
+        [[ "$fingerprint" =~ ^[[:xdigit:]]{40}$ ]] || continue
+        if [[ "$name" == "\"$1\"" || "$fingerprint" == "$1" ]]; then
+            printf '%s\n' "$fingerprint"
+            return 0
+        fi
+    done <<< "$identities"
+    return 1
+}
+
+if [ "${SIGNING_IDENTITY}" != "-" ]; then
+    if fingerprint=$(resolve_signing_identity "$SIGNING_IDENTITY"); then
+        SIGNING_IDENTITY=$fingerprint
+    elif [ -n "${TOGGLE_CODESIGN_IDENTITY+x}" ]; then
         fail "requested signing identity is unavailable: ${SIGNING_IDENTITY}"
+    else
+        echo "warning: Developer ID identity unavailable; using ad-hoc signing" >&2
+        SIGNING_IDENTITY="-"
     fi
-    echo "warning: Developer ID identity unavailable; using ad-hoc signing" >&2
-    SIGNING_IDENTITY="-"
 fi
 
 [ -f "${ENTITLEMENTS_FILE}" ] || fail "missing entitlements: ${ENTITLEMENTS_FILE}"

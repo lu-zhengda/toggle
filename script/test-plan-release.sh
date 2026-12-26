@@ -94,5 +94,44 @@ for version in 1.2 01.2.3 1.2.3-beta; do
     fi
 done
 
+# Two valid certificates can have the same common name after renewal.
+# Stop at the compiler boundary without inspecting or signing with a real key.
+touch "$work/Toggle.entitlements"
+# Source the fixture from a script in the same directory so $0 resolves there.
+cat > "$work/check-signing.sh" <<'SH'
+security() {
+    if [[ "$fixture" == empty ]]; then return 0; fi
+    printf '  1) %s "%s extra"\n' "$second" "$DEFAULT_SIGNING_IDENTITY"
+    printf '  2) %s "%s"\n' "$first" "$DEFAULT_SIGNING_IDENTITY"
+    printf '  3) %s "%s"\n' "$second" "$DEFAULT_SIGNING_IDENTITY"
+}
+swift() { echo "selected $SIGNING_IDENTITY"; exit 0; }
+source ./build-app.sh
+SH
+first=1111111111111111111111111111111111111111
+second=2222222222222222222222222222222222222222
+test_signer() {
+    local requested=$1 expected=$2 status=0
+    (
+        cd "$work"
+        unset TOGGLE_CODESIGN_IDENTITY TOGGLE_VERSION
+        if [[ -n "$requested" ]]; then export TOGGLE_CODESIGN_IDENTITY="$requested"; fi
+        fixture=${3:-renewed} first=$first second=$second bash ./check-signing.sh
+    ) > "$work/log" 2>&1 || status=$?
+    if [[ "$expected" == unavailable ]]; then
+        if [[ "$status" == 1 ]] && grep -q '^error: requested signing identity' "$work/log"; then return; fi
+    elif [[ "$status" == 0 ]] && grep -Fxq "selected $expected" "$work/log"; then
+        return
+    fi
+    echo "FAIL signing identity selection for ${requested:-default}" >&2
+    failures=$((failures + 1))
+}
+test_signer "" "$first"
+test_signer "" "-" empty
+test_signer "$second" "$second"
+test_signer "$second" unavailable empty
+test_signer "missing" unavailable
+test_signer "-" "-"
+
 if (( failures > 0 )); then exit 1; fi
 echo "PASS release planning"
