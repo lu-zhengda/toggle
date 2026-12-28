@@ -37,8 +37,8 @@ for section in Why "What changed" "Blast Radius" Verification; do
   fi
 done
 
-if ! grep -qE 'Fixes ZHE-[0-9]+' <<<"$body"; then
-  echo "PR body must include a Fixes ZHE-<n> line." >&2
+if ! grep -qE '(Fixes|Refs) ZHE-[0-9]+' <<<"$body"; then
+  echo "PR body must include a Fixes ZHE-<n> or Refs ZHE-<n> line." >&2
   exit 1
 fi
 
