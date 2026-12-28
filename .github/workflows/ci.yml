@@ -70,7 +70,9 @@ jobs:
           swiftlint --strict
 
       - name: Check workflow artifact policy
-        run: ruby script/check-workflow-artifacts.rb
+        run: |
+          ruby script/check-workflow-artifacts.rb
+          ruby script/test-workflow-artifacts.rb
 
       - name: Test release planning
         run: |

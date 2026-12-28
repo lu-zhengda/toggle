@@ -1,21 +1,35 @@
 # Run from the repository root. Only the signed release crosses a job boundary.
+require "date"
 require "yaml"
 
-release = "release-publish.yml"
+uploads = %w[actions/upload-artifact actions/upload-artifact/merge actions/upload-pages-artifact]
+
+release = ".github/workflows/release-publish.yml"
 bundle = 'toggle-${{ inputs.tag }}'
 handoff = { "build" => "actions/upload-artifact", "publish" => "actions/download-artifact" }
 errors = []
 
-Dir.glob(".github/workflows/*.{yml,yaml}", File::FNM_DOTMATCH).each do |path|
-  workflow = YAML.safe_load(File.read(path), aliases: true)
-  workflow.fetch("jobs").each do |job, config|
+paths = Dir.glob(".github/workflows/*.{yml,yaml}") +
+        Dir.glob(".github/actions/**/action.{yml,yaml}")
+paths.each do |path|
+  document = YAML.safe_load(File.read(path), aliases: true, permitted_classes: [Date, Time])
+  if path.start_with?(".github/actions/")
+    runs = document.fetch("runs")
+    next unless runs["using"] == "composite"
+
+    groups = { "composite" => runs }
+  else
+    groups = document.fetch("jobs")
+  end
+
+  groups.each do |job, config|
     Array(config["steps"]).each_with_index do |step, index|
       action = step["uses"].to_s.downcase.split("@").first
-      next unless %w[actions/upload-artifact actions/download-artifact].include?(action)
+      next unless uploads.include?(action) || action == "actions/download-artifact"
 
-      location = "#{path} job #{job} step #{index + 1}"
-      inputs = (step["with"] || {}).transform_keys(&:downcase)
-      if File.basename(path) == release && inputs["name"] == bundle &&
+      location = "#{path} #{job} step #{index + 1}"
+      inputs = (step["with"] || {}).transform_keys { |key| key.to_s.downcase }
+      if path == release && inputs["name"] == bundle &&
          action == handoff[job]
         handoff.delete(job)
         unless [config, step].all? { |item| item.fetch("continue-on-error", false) == false }
@@ -24,7 +38,7 @@ Dir.glob(".github/workflows/*.{yml,yaml}", File::FNM_DOTMATCH).each do |path|
         if job == "build" && inputs["retention-days"].to_s != "1"
           errors << "#{location} must retain the release bundle for one day"
         end
-      elsif action == "actions/upload-artifact"
+      elsif uploads.include?(action)
         unless step["continue-on-error"] == true
           errors << "#{location} needs continue-on-error: true"
         end
