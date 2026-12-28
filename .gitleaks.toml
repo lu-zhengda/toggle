@@ -1,0 +1,4 @@
+title = "Toggle secret scan"
+
+[extend]
+useDefault = true
