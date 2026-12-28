@@ -64,7 +64,7 @@ The `build-test-package` job runs `swiftlint --strict`,
 `swift build`, `swift test`, and `./build-app.sh`. The `pull-request-standard`
 job (pull requests only) enforces title `type(scope): subject`, a body of at most
 40 lines with **Why**, **What changed**, **Blast Radius**, and **Verification**
-sections plus a `Fixes ZHE-<n>` line (`script/check-pull-request.sh`; Dependabot
+sections plus a `Fixes ZHE-<n>` or `Refs ZHE-<n>` line (`script/check-pull-request.sh`; Dependabot
 exempt). See `docs/lessons.md` for the lint rule table.
 
 Release workflows (**Release on merge**, **Verify published Toggle**) also run on GitHub-hosted `macos-15`. Their concurrency does not cancel an in-progress run. Neither workflow is scheduled. Signing secrets are used only after a merged, exactly-one-label plan (or a manual run from `main`) selects a version.
@@ -77,7 +77,7 @@ Release workflows (**Release on merge**, **Verify published Toggle**) also run o
   dev environment — no machine names, home or temp paths, or pasted local logs. Use neutral
   placeholders in examples.
 - **Pull request standard:** Title `type(scope): subject` (conventional types). Body at most 40
-  lines with **Why**, **What changed**, **Blast Radius**, **Verification**, and `Fixes ZHE-<n>`
+  lines with **Why**, **What changed**, **Blast Radius**, **Verification**, and `Fixes ZHE-<n>` or `Refs ZHE-<n>`
   when tracking Linear work. CI job `pull-request-standard` enforces this on every PR update.
 
 ## Tests

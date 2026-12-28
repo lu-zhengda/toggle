@@ -45,6 +45,8 @@ EOF
 )"
 
 run_check 0 "ci(lint): example subject" "$good_body"
+run_check 0 "ci: reference ongoing work" "${good_body/Fixes/Refs}"
+run_check 1 "ci: missing reference" "${good_body/Fixes ZHE-137/}"
 run_check 0 "feat: no scope" "$good_body"
 run_check 1 "bad title" "$good_body"
 run_check 1 "ci(lint): too long" "$(printf '%s\n' "$good_body"; seq 1 30)"
