@@ -182,7 +182,7 @@ jobs:
             dist/Toggle.zip
             dist/checksums.txt
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
       - name: Delete the temporary keychain and keys
         if: always()
