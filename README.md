@@ -189,6 +189,7 @@ tool that applies them requires root access. Toggle never stores the password.
 Requires a recent Xcode / Swift toolchain.
 
 ```sh
+./script/lint-secrets.sh           # scan all local Git refs with Gitleaks 8.30.1
 swift test                         # run parser/process tests
 ./build-app.sh                     # universal arm64 + x86_64 app
 ./script/build_and_run.sh --verify # rebuild, launch, verify
