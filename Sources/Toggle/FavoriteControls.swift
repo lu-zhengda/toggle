@@ -81,7 +81,7 @@ struct FavoritesEditor: View {
                 }
             }
             Divider()
-            ScrollView {
+            PanelScroll {
                 VStack(spacing: 2) {
                     ForEach(panel.state.pinnable) { id in
                         candidate(id)
