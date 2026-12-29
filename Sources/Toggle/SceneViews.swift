@@ -400,7 +400,7 @@ struct SceneDrawerView: View {
             }
             .frame(height: 32)
 
-            ScrollView {
+            PanelScroll {
                 VStack(spacing: 4) {
                     ForEach(scenes.scenes) { scene in
                         drawerRow(scene)
@@ -597,7 +597,7 @@ struct SceneEditorView: View {
 
             Divider()
 
-            ScrollView {
+            PanelScroll {
                 VStack(spacing: 4) {
                     ForEach(SceneSettingKey.allCases) { key in
                         settingRow(key)

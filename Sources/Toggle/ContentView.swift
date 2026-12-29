@@ -593,7 +593,7 @@ private struct FittingScroll<Content: View>: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            PanelScroll {
                 content()
                     .fixedSize(horizontal: false, vertical: true)
                     .background {
@@ -602,7 +602,6 @@ private struct FittingScroll<Content: View>: View {
                         }
                     }
             }
-            .scrollIndicators(.automatic)
             .scrollBounceBehavior(.basedOnSize)
             .onPreferenceChange(ContentHeightKey.self) { measured in
                 var next = measurement
