@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Goals: [docs/goals.md](docs/goals.md).
+
 Guidance for AI agents (and humans) working in this repo.
 
 ## What this is
