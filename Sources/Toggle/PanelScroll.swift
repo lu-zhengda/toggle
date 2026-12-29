@@ -4,6 +4,13 @@ struct PanelScrollExtent: Equatable {
     var offset: CGFloat?
     var content: CGFloat?
     var viewport: CGFloat?
+
+    /// True when only the offset moved. A change in content or viewport size is layout, not scrolling.
+    func scrolled(from old: PanelScrollExtent) -> Bool {
+        guard let offset, let before = old.offset, offset.isFinite, before.isFinite,
+              content == old.content, viewport == old.viewport else { return false }
+        return offset != before
+    }
 }
 
 /// Where the scroll thumb sits inside its track, or nil when everything fits.
@@ -23,7 +30,7 @@ struct PanelScrollThumb: Equatable {
     }
 }
 
-private struct PanelScrollExtentKey: PreferenceKey {
+struct PanelScrollExtentKey: PreferenceKey {
     static let defaultValue = PanelScrollExtent()
     static func reduce(value: inout PanelScrollExtent, nextValue: () -> PanelScrollExtent) {
         let next = nextValue()
@@ -94,9 +101,12 @@ private struct PanelScrollIndicator: View {
             .animation(.easeOut(duration: visible ? 0.12 : 0.3), value: visible)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .onChange(of: extent.offset) { old, new in
-                guard let old, let new, abs(new - old) > 0.5 else { return }
-                moves &+= 1
+            .onChange(of: extent) { old, new in
+                if PanelScrollThumb(new, track: (new.viewport ?? 0) - Self.trackInset * 2) == nil {
+                    visible = false
+                } else if new.scrolled(from: old) {
+                    moves &+= 1
+                }
             }
             .task(id: moves) {
                 guard moves > 0 else { return }
