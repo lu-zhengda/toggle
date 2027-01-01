@@ -48,6 +48,17 @@ Dir.mktmpdir do |dir|
     end
     File.delete(workflow)
 
+    pages = ".github/workflows/pages.yml"
+    step = upload("actions/upload-pages-artifact", days: 1, tolerate: false)
+    step["with"]["path"] = "site/public"
+    config = { "jobs" => { "build" => { "steps" => [step] } } }
+    File.write(pages, config.to_yaml)
+    check
+    step["continue-on-error"] = true
+    File.write(pages, config.to_yaml)
+    check("fail on Pages errors")
+    File.delete(pages)
+
     FileUtils.mkdir_p(".github/actions/nested/preview")
     %w[yml yaml].each do |extension|
       path = ".github/actions/nested/preview/action.#{extension}"

@@ -12,6 +12,7 @@ name: Release on merge
 on:
   pull_request:
     types: [closed]
+    paths-ignore: ['site/**']
     branches: [main]
   workflow_dispatch:
     inputs:

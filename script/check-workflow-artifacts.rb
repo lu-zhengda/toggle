@@ -1,4 +1,4 @@
-# Run from the repository root. Only the signed release crosses a job boundary.
+# Run from the repository root. Release and Pages handoffs must succeed.
 require "date"
 require "yaml"
 
@@ -37,6 +37,12 @@ paths.each do |path|
         end
         if job == "build" && inputs["retention-days"].to_s != "1"
           errors << "#{location} must retain the release bundle for one day"
+        end
+      elsif path == ".github/workflows/pages.yml" && job == "build" &&
+            action == "actions/upload-pages-artifact"
+        unless inputs["path"] == "site/public" && inputs["retention-days"].to_s == "1" &&
+               [config, step].all? { |item| item.fetch("continue-on-error", false) == false }
+          errors << "#{location} must upload site/public for one day and fail on Pages errors"
         end
       elsif uploads.include?(action)
         unless step["continue-on-error"] == true
