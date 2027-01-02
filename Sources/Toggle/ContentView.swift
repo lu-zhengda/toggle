@@ -449,12 +449,9 @@ struct ContentView: View {
             closeSceneRoute()
             return .handled
         }
-        if !energy.isOpen, standaloneOptions == nil, press.modifiers == .command {
-            switch press.key {
-            case "1": panel.viewMode = .grid
-            case "2": panel.viewMode = .list
-            default: return .ignored
-            }
+        if !energy.isOpen, standaloneOptions == nil,
+           let mode = PanelViewMode.shortcut(press.characters, modifiers: press.modifiers) {
+            panel.viewMode = mode
             return .handled
         }
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
@@ -518,6 +515,17 @@ struct ContentView: View {
         }
         current = map.moved(current, direction: direction, preferredColumn: preferredColumn)
         a11yFocus = current
+    }
+}
+
+extension PanelViewMode {
+    static func shortcut(_ characters: String, modifiers: EventModifiers) -> Self? {
+        guard modifiers.contains(.command), modifiers.isDisjoint(with: [.option, .control]) else { return nil }
+        switch characters {
+        case "1": return .grid
+        case "2": return .list
+        default: return nil
+        }
     }
 }
 

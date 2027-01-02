@@ -5,6 +5,19 @@ import XCTest
 @testable import Toggle
 
 final class PanelLayoutTests: XCTestCase {
+    func testLayoutShortcutsLeaveFavoritesAndOtherCommandsAlone() {
+        for flags: EventModifiers in [.command, [.command, .capsLock], [.command, .numericPad], [.command, .shift]] {
+            XCTAssertEqual(PanelViewMode.shortcut("1", modifiers: flags), .grid)
+            XCTAssertEqual(PanelViewMode.shortcut("2", modifiers: flags), .list)
+        }
+        for flags: EventModifiers in [[], .shift, [.command, .option], [.command, .control]] {
+            XCTAssertNil(PanelViewMode.shortcut("1", modifiers: flags))
+            XCTAssertNil(PanelViewMode.shortcut("2", modifiers: flags))
+        }
+        XCTAssertNil(PanelViewMode.shortcut("!", modifiers: [.command, .shift]))
+        XCTAssertNil(PanelViewMode.shortcut("3", modifiers: .command))
+    }
+
     func testPickClosesBeforeAnyAwait() {
         var menu = DropdownInteraction()
         menu.toggle(.keepAwake)

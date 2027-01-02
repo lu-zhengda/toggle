@@ -7,8 +7,9 @@ setting, see which device is active, or check how much time is left on a timer.
 
 Pin up to four favorites with the pin button or by right-clicking a control.
 Drag favorites to rearrange them. They stay in the same positions in Grid and
-List, even when a device is unavailable. Choose Grid or List in Settings → Toggles → Layout. You can also reorder
-sections and controls, hide items, and see the result in a live preview.
+List, even when a device is unavailable. Choose Grid or List
+in Settings → Toggles → Layout. You can also reorder sections and controls,
+hide items, and see the result in a live preview.
 
 A fresh layout starts with Keep Awake, Mute, AirDrop, and Hidden Files. An
 existing custom order or hidden controls leave the favorites row empty until
