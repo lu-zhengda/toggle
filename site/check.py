@@ -23,17 +23,24 @@ class Page(HTMLParser):
         self.ids = set()
         self.links = []
         self.meta = {}
+        self.in_head = False
+        self.bing_tokens = []
         self.rel = {}
         self.download = self.title = self.schema = ""
         self.capture = None
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag in ("head", "body"):
+            self.in_head = tag == "head"
         if "id" in a:
             self.ids.add(a["id"])
         if tag in ("a", "link", "img"):
             self.links.append(a["src" if tag == "img" else "href"])
         if tag == "meta":
+            if a.get("name") == "msvalidate.01":
+                require(self.in_head, "Bing verification must be in <head>")
+                self.bing_tokens.append(a.get("content"))
             self.meta[a.get("name") or a.get("property")] = a.get("content", "")
         if tag == "link":
             self.rel[a["rel"]] = a["href"]
@@ -49,6 +56,8 @@ class Page(HTMLParser):
             setattr(self, self.capture, getattr(self, self.capture) + data)
 
     def handle_endtag(self, tag):
+        if tag == "head":
+            self.in_head = False
         if tag in ("title", "script"):
             self.capture = None
 
@@ -73,6 +82,8 @@ page = Page()
 page.feed((ROOT / "index.html").read_text())
 page.close()
 require(page.title.strip(), "Missing title")
+require(page.bing_tokens == ["35E64F329BCFF538F6612297A442FCBF"],
+        "Expected one Bing verification tag with the correct token")
 require(page.rel.get("canonical") == HOME, "Wrong canonical URL")
 require(page.rel.get("icon") and page.rel.get("stylesheet"), "Missing icon or CSS")
 require(page.download == LATEST, "Download must point to the latest release")
