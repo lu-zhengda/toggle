@@ -12,8 +12,6 @@ struct ContentView: View {
     var dismissPanel: (() -> Void)?
     var frameStore: PanelFrameStore?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var panelFocused: Bool
     @AccessibilityFocusState private var a11yFocus: PanelTarget?
     @State private var current: PanelTarget?
@@ -154,15 +152,15 @@ struct ContentView: View {
         HStack(spacing: 4) {
             Text("Toggle")
                 .font(.system(size: 14, weight: .semibold))
-                .padding(.horizontal, 4)
-            viewSwitch
-            Spacer(minLength: 8)
+                .padding(.leading, 4)
+            Spacer(minLength: 12)
             EnergyChip(monitor: controller.energy, interactive: isInteractive, action: openEnergy)
             ForEach(HeaderAction.allCases, id: \.self) { action in
                 headerButton(action)
             }
             MoreMenu(controller: controller, panel: panel, scenes: scenes, interactive: isInteractive)
         }
+        .frame(minHeight: 32)
     }
 
     private func headerButton(_ action: HeaderAction) -> some View {
@@ -451,6 +449,14 @@ struct ContentView: View {
             closeSceneRoute()
             return .handled
         }
+        if !energy.isOpen, standaloneOptions == nil, press.modifiers == .command {
+            switch press.key {
+            case "1": panel.viewMode = .grid
+            case "2": panel.viewMode = .list
+            default: return .ignored
+            }
+            return .handled
+        }
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
         if energy.isOpen {
             return energy.handle(press.key, controller: controller) ? .handled : .ignored
@@ -513,45 +519,6 @@ struct ContentView: View {
         current = map.moved(current, direction: direction, preferredColumn: preferredColumn)
         a11yFocus = current
     }
-
-    private var viewSwitch: some View {
-        HStack(spacing: 0) {
-            modeButton(.grid, symbol: "square.grid.2x2", key: "1")
-            modeButton(.list, symbol: "list.bullet", key: "2")
-        }
-        .padding(2)
-        .adaptiveGlass(in: Capsule())
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: panel.viewMode)
-        .accessibilityIdentifier(PanelFrameID.viewSwitch)
-        .reportPanelFrame(PanelFrameID.viewSwitch, to: frameStore)
-    }
-
-    private func modeButton(_ mode: PanelViewMode, symbol: String, key: KeyEquivalent) -> some View {
-        let title = mode == .grid ? "Grid" : "List"
-        let selected = panel.viewMode == mode
-        return Button {
-            panel.viewMode = mode
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .background {
-                    if selected {
-                        Capsule()
-                            .fill(Color.accentColor.opacity(reduceTransparency ? 0.35 : 0.22))
-                    }
-                }
-                .contentShape(Capsule())
-                .reportPanelFrame(PanelFrameID.mode(mode), to: frameStore)
-        }
-        .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier(PanelFrameID.mode(mode))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .modifier(CommandShortcut(enabled: isInteractive, key: key))
-    }
-
 }
 
 struct PanelIdentityMarker: NSViewRepresentable {

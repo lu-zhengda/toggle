@@ -18,7 +18,7 @@ brew install --cask lu-zhengda/tap/toggle
 
 - **Share your screen.** Choose Present to hide desktop icons and keep the display awake for the meeting.
 - **Change a few settings together.** Start with Share, Focus or Night, or make a scene of your own. Right-click a scene to set a timer. When it ends, Toggle restores only what it changed and respects changes you made by hand.
-- **Find your everyday switches.** Pin up to four favorites and press 1–4 with the panel open. Switch between Grid and List, reorder controls or hide the ones you never use.
+- **Find your everyday switches.** Pin up to four favorites and press 1–4 with the panel open. Choose Grid or List in **Settings → Toggles → Layout**. With the panel focused, press ⌘1 for Grid or ⌘2 for List. You can also reorder or hide switches in Settings.
 - **Connect and adjust.** Switch Wi-Fi or Bluetooth, connect AirPods, select an audio device, mute your mic or adjust Night Shift. Available controls depend on your Mac.
 - **See what’s using power.** On Apple silicon, click the power reading to see estimates by app and coding agent.
 - **Make a shortcut.** Enable Links in Settings → General, then right-click a switch and choose Copy Link for Shortcuts, Raycast or Stream Deck.

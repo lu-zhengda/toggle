@@ -187,22 +187,17 @@ final class PanelChromeTests: XCTestCase {
         }
     }
 
-    func testSelectedSegmentHighlightMatchesFirstRenderAfterSectionCollapse() throws {
+    func testPanelHeightRecoversAfterSectionCollapseAndLayoutChanges() throws {
         let session = try openSurface(interactive: false, installSurface: true)
-        let first = try fittedSnapshot(session)
+        _ = try fittedSnapshot(session)
         let firstHeight = session.host.bounds.height
-        try assertHighlightPresent(first)
         for section in ToggleSection.allCases {
             toggle(section, on: session.panel)
-            let collapsed = try fittedSnapshot(session)
+            _ = try fittedSnapshot(session)
             XCTAssertGreaterThan(abs(session.host.bounds.height - firstHeight), 8, "\(section)")
-            try assertHighlightMatches(first, collapsed)
-            try assertHighlightPresent(collapsed)
             toggle(section, on: session.panel)
-            let expanded = try fittedSnapshot(session)
+            _ = try fittedSnapshot(session)
             XCTAssertEqual(session.host.bounds.height, firstHeight, accuracy: 2, "\(section)")
-            try assertHighlightMatches(first, expanded)
-            try assertHighlightPresent(expanded)
         }
         let shrunk = max(firstHeight - 12, 120)
         session.window.setContentSize(NSSize(width: session.host.bounds.width, height: shrunk))
@@ -210,14 +205,12 @@ final class PanelChromeTests: XCTestCase {
         session.window.layoutIfNeeded()
         PanelSurface.prepare(session.window)
         session.host.displayIfNeeded()
-        let duringResize = try fittedSnapshot(session, fit: false)
-        try assertHighlightMatches(first, duringResize)
-        try assertHighlightPresent(duringResize)
+        _ = try fittedSnapshot(session, fit: false)
         session.panel.viewMode = .list
         _ = try fittedSnapshot(session)
         session.panel.viewMode = .grid
-        let returned = try fittedSnapshot(session)
-        try assertHighlightMatches(first, returned)
+        _ = try fittedSnapshot(session)
+        XCTAssertEqual(session.host.bounds.height, firstHeight, accuracy: 2)
         session.host.removeFromSuperview()
     }
 
@@ -312,7 +305,7 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertTrue(row.allSatisfy { abs($0.minY - row[0].minY) < 1 })
     }
 
-    func testMicMuteAndActiveFocusRenderGlyphsAndLabelsInBothLayouts() throws {
+    func testHeaderHasNoLayoutSwitchAndActiveControlsRenderInBothLayouts() throws {
         var power = PowerReading()
         power.watts = 38
         for scheme in [ColorScheme.light, ColorScheme.dark] {
@@ -370,10 +363,10 @@ final class PanelChromeTests: XCTestCase {
                     let data = try XCTUnwrap(shot.rep.representation(using: .png, properties: [:]))
                     try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("panel-\(mode.rawValue)-\(scheme).png"))
                 }
-                for button in [PanelViewMode.grid, .list] {
-                    let frame = try XCTUnwrap(shot.frames[PanelFrameID.mode(button)])
-                    XCTAssertGreaterThan(inkPixels(in: frame, shot: shot, light: scheme == .dark), 4)
-                }
+                let title = CGRect(x: 12, y: 8, width: 52, height: 28)
+                let gap = CGRect(x: 68, y: 8, width: 70, height: 28)
+                XCTAssertGreaterThan(inkPixels(in: title, shot: shot, light: scheme == .dark), 4)
+                XCTAssertEqual(inkPixels(in: gap, shot: shot, light: scheme == .dark), 0)
                 for id in [ToggleID.micMute, .doNotDisturb] {
                     let context = "\(mode) \(scheme) \(id)"
                     let plate = try XCTUnwrap(shot.frames[PanelFrameID.plate(id)], context)
@@ -508,9 +501,8 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertFalse(list.contains("List {"))
         XCTAssertFalse(grid.contains("Section {"))
         XCTAssertFalse(list.contains("Section {"))
-        XCTAssertEqual(content.components(separatedBy: ".help(").count - 1, 2)
+        XCTAssertEqual(content.components(separatedBy: ".help(").count - 1, 1)
         XCTAssertTrue(content.contains(".help(action.accessibilityLabel)"))
-        XCTAssertTrue(content.contains(".help(title)"))
         for call in [
             "notePanelOpened()",
             "notePanelClosed()",
@@ -634,71 +626,6 @@ final class PanelChromeTests: XCTestCase {
             if let found = control(in: subview, identifier: identifier) { return found }
         }
         return nil
-    }
-
-    private func assertHighlightPresent(
-        _ shot: PanelSnapshot,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) throws {
-        let grid = try XCTUnwrap(shot.frames[PanelFrameID.mode(.grid)], file: file, line: line)
-        let list = try XCTUnwrap(shot.frames[PanelFrameID.mode(.list)], file: file, line: line)
-        let delta = meanRingDelta(shot, grid, list)
-        XCTAssertGreaterThan(delta, 6, "grid \(grid) list \(list)", file: file, line: line)
-    }
-
-    private func assertHighlightMatches(
-        _ first: PanelSnapshot,
-        _ next: PanelSnapshot,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) throws {
-        let grid = try XCTUnwrap(first.frames[PanelFrameID.mode(.grid)], file: file, line: line)
-        let later = try XCTUnwrap(next.frames[PanelFrameID.mode(.grid)], file: file, line: line)
-        let samples = ringPoints(in: grid)
-        XCTAssertGreaterThan(samples.count, 20, file: file, line: line)
-        var mismatches: [CGPoint] = []
-        for point in samples {
-            let other = CGPoint(x: later.minX + (point.x - grid.minX), y: later.minY + (point.y - grid.minY))
-            guard let before = first.color(at: point), let after = next.color(at: other) else {
-                mismatches.append(point)
-                continue
-            }
-            if channelDelta(before, after) > 1 {
-                mismatches.append(point)
-                if mismatches.count == 6 { break }
-            }
-        }
-        XCTAssertTrue(
-            mismatches.isEmpty,
-            mismatches.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "),
-            file: file,
-            line: line
-        )
-    }
-
-    private func meanRingDelta(_ shot: PanelSnapshot, _ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
-        var total: CGFloat = 0
-        var count: CGFloat = 0
-        for point in ringPoints(in: lhs) {
-            let mapped = CGPoint(x: rhs.minX + (point.x - lhs.minX), y: rhs.minY + (point.y - lhs.minY))
-            guard let left = shot.color(at: point), let right = shot.color(at: mapped) else { continue }
-            total += channelDelta(left, right)
-            count += 1
-        }
-        guard count > 0 else { return 0 }
-        return total / count
-    }
-
-    private func ringPoints(in rect: CGRect) -> [CGPoint] {
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let limit = min(rect.width, rect.height) / 2 - 1
-        return points(in: rect).filter { point in
-            let dx = point.x - center.x
-            let dy = point.y - center.y
-            let distance = (dx * dx + dy * dy).squareRoot()
-            return distance >= 10 && distance <= limit
-        }
     }
 
     private func offPlateIDs(_ shot: PanelSnapshot) throws -> [ToggleID] {

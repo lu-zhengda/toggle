@@ -108,7 +108,13 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     Text("Layout").font(.headline)
                     Spacer()
-                    viewModePicker
+                    Picker("Layout", selection: layoutSelection) {
+                        Text("Grid").tag(PanelViewMode.grid)
+                        Text("List").tag(PanelViewMode.list)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                     layoutMenu
                 }
                 .frame(height: 28)
@@ -129,22 +135,6 @@ struct SettingsView: View {
             .frame(width: ContentView.width)
         }
         .padding(20)
-    }
-
-    private var viewModePicker: some View {
-        Picker("Default view", selection: viewMode) {
-            ForEach(PanelViewMode.allCases) { mode in
-                Label(
-                    mode == .grid ? "Grid" : "List",
-                    systemImage: mode == .grid ? "square.grid.2x2" : "list.bullet"
-                )
-                .tag(mode)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(width: 140)
-        .accessibilityLabel("Default view")
     }
 
     private var layoutMenu: some View {
@@ -583,7 +573,7 @@ struct SettingsView: View {
             .padding(.leading, 14)
     }
 
-    private var viewMode: Binding<PanelViewMode> {
+    var layoutSelection: Binding<PanelViewMode> {
         Binding(
             get: { panel.viewMode },
             set: { panel.viewMode = $0 }
