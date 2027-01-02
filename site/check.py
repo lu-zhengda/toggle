@@ -25,6 +25,7 @@ class Page(HTMLParser):
         self.meta = {}
         self.in_head = False
         self.bing_tokens = []
+        self.google_tokens = []
         self.rel = {}
         self.download = self.title = self.schema = ""
         self.capture = None
@@ -41,6 +42,9 @@ class Page(HTMLParser):
             if a.get("name") == "msvalidate.01":
                 require(self.in_head, "Bing verification must be in <head>")
                 self.bing_tokens.append(a.get("content"))
+            if a.get("name") == "google-site-verification":
+                require(self.in_head, "Google verification must be in <head>")
+                self.google_tokens.append(a.get("content"))
             self.meta[a.get("name") or a.get("property")] = a.get("content", "")
         if tag == "link":
             self.rel[a["rel"]] = a["href"]
@@ -84,6 +88,8 @@ page.close()
 require(page.title.strip(), "Missing title")
 require(page.bing_tokens == ["35E64F329BCFF538F6612297A442FCBF"],
         "Expected one Bing verification tag with the correct token")
+require(page.google_tokens == ["IBqdV9aHddkKjitGYIK5drm7v_cNhh1giMiYsEMXEpc"],
+        "Expected one Google verification tag with the correct token")
 require(page.rel.get("canonical") == HOME, "Wrong canonical URL")
 require(page.rel.get("icon") and page.rel.get("stylesheet"), "Missing icon or CSS")
 require(page.download == LATEST, "Download must point to the latest release")
