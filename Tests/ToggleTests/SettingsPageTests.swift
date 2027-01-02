@@ -2,6 +2,23 @@ import XCTest
 @testable import Toggle
 
 final class SettingsPageTests: XCTestCase {
+    @MainActor
+    func testLayoutSelectionUsesExistingPreferenceAndUpdatesPreview() throws {
+        let suite = "LayoutTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("list", forKey: "panelViewMode")
+        let panel = TogglePanelModel(defaults: defaults)
+        let settings = SettingsView(controller: SystemController(), panel: panel)
+        XCTAssertEqual(settings.layoutSelection.wrappedValue, .list)
+        for mode in [PanelViewMode.grid, .list] {
+            settings.layoutSelection.wrappedValue = mode
+            XCTAssertEqual(panel.viewMode, mode)
+            XCTAssertEqual(SettingsPreview.make(state: panel.state, availability: .all).viewMode, mode)
+            XCTAssertEqual(TogglePanelModel(defaults: defaults).viewMode, mode)
+        }
+    }
+
     func testSidebarIsTogglesThenGeneral() {
         XCTAssertEqual(SettingsPage.allCases.map(\.title), ["Toggles", "General"])
         XCTAssertEqual(SettingsPage.toggles.symbol, "switch.2")
