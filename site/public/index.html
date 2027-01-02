@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Toggle — Free Mac menu bar switches for Dark Mode, Keep Awake and more</title>
+  <meta name="description" content="Toggle Dark Mode, keep your Mac awake, mute your mic or hide desktop icons from the menu bar. Free, open-source Mac utility with scenes and timers that restore your settings.">
+  <link rel="canonical" href="https://lu-zhengda.github.io/toggle/">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://lu-zhengda.github.io/toggle/">
+  <meta property="og:title" content="Toggle — Free menu bar switches for Mac">
+  <meta property="og:description" content="Change a setting for a meeting, an evening or just 15 minutes. Toggle puts it back when you’re done.">
+  <meta property="og:image" content="https://lu-zhengda.github.io/toggle/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Toggle’s Mac menu bar panel with scenes, favorites and system switches">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Toggle — Free menu bar switches for Mac">
+  <meta name="twitter:description" content="Set a timer and Toggle restores your Mac settings when you’re done.">
+  <meta name="twitter:image" content="https://lu-zhengda.github.io/toggle/share.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Toggle",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "macOS 14 or later",
+    "url": "https://lu-zhengda.github.io/toggle/",
+    "downloadUrl": "https://github.com/lu-zhengda/toggle/releases/latest",
+    "offers": {"@type": "Offer", "price": 0, "priceCurrency": "USD"}
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="icon.png" width="44" height="44" alt="">Toggle</a>
+    <nav aria-label="Main">
+      <a href="#faq">FAQ</a>
+      <a href="#feedback">Feedback</a>
+      <a href="https://github.com/lu-zhengda/toggle">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <h1>Mac switches<br>that switch back.</h1>
+        <p>Turn on Dark Mode, keep your Mac awake or hide desktop icons from the menu bar. Set a timer and Toggle puts things back when you’re done.</p>
+        <a class="download" href="https://github.com/lu-zhengda/toggle/releases/latest">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+          </svg>
+          Download for Mac
+        </a>
+        <small>Free and open source for macOS 14 or later</small>
+        <div class="brew">Install with Homebrew
+          <code>brew install --cask lu-zhengda/tap/toggle</code>
+        </div>
+      </div>
+      <img class="panel" src="panel.png" width="356" height="580" alt="Toggle in Grid view showing Share, Focus and Night scenes above favorites, connectivity, display and power switches">
+    </section>
+    <section class="group">
+      <h2>Try it on your Mac</h2>
+      <div>
+        <h3>Share your screen for an hour</h3>
+        <p>Choose Present to hide desktop icons and keep your screen awake. Or build a scene with several settings and right-click to set a duration. Toggle restores only what it changed and leaves manual changes alone.</p>
+        <h3>Put your favorites within reach</h3>
+        <p>Pin up to four switches, like Mute Mic, AirDrop, Bluetooth and Night Shift. Press 1–4 in the panel to use them. Choose Grid or List and hide controls you don’t need.</p>
+        <h3>See what’s draining your battery</h3>
+        <p>On Apple silicon, click the power reading to see estimated energy use by app and coding agent. Toggle measures only while the panel is open.</p>
+        <h3>Make a shortcut to hide desktop icons</h3>
+        <p>Enable Links in Settings → General. Right-click Desktop Icons and choose Copy Link. Open the link with Shortcuts, Raycast or Stream Deck.</p>
+        <a href="https://github.com/lu-zhengda/toggle/blob/main/docs/GUIDE.md">Explore all switches and keyboard shortcuts</a>
+      </div>
+    </section>
+    <section class="group" id="faq">
+      <h2>Common questions</h2>
+      <div>
+        <details>
+          <summary>How do I install Toggle?</summary>
+          <p>On macOS 14 Sonoma or later, download the DMG from the latest release. Open it, drag Toggle to Applications and launch it. Look in the menu bar. Both Intel and Apple silicon Macs are supported.</p>
+        </details>
+        <details>
+          <summary>Which permissions does it need?</summary>
+          <p>Some switches need Bluetooth, Automation or Accessibility access. Low Power Mode requires administrator approval. Toggle never stores your password. Available switches vary by Mac and macOS version.</p>
+        </details>
+        <details>
+          <summary>What stays on my Mac?</summary>
+          <p>Energy readings stay on your Mac and Toggle keeps no history. Update checks contact GitHub. Links are off by default because any app or website can request a change when they’re enabled.</p>
+        </details>
+        <details>
+          <summary>How do I get updates?</summary>
+          <p>Check Settings → General → Updates for new GitHub releases. If you installed with Homebrew, run <code>brew upgrade --cask lu-zhengda/tap/toggle</code>.</p>
+        </details>
+      </div>
+    </section>
+    <section class="group" id="feedback">
+      <h2>How did it go?</h2>
+      <div>
+        <p>Toggle is free under the <a href="https://github.com/lu-zhengda/toggle/blob/main/LICENSE">MIT license</a>. If you tried it, I’d love to hear which switches you use and what got in the way.</p>
+        <div class="links">
+          <a href="https://github.com/lu-zhengda/toggle/issues/new?template=feedback.md">Send feedback</a>
+          <a href="https://github.com/lu-zhengda/toggle/issues/new?template=bug.md">Report a bug</a>
+          <a href="https://github.com/lu-zhengda/toggle/issues/new?template=feature.md">Request a feature</a>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

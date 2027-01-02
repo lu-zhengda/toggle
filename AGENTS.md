@@ -57,8 +57,8 @@ the pull request should ship.
 ## Continuous integration
 
 - **Runner:** `macos-15` (GitHub-hosted).
-- **Required status check:** job `build-test-package` in `.github/workflows/ci.yml` (workflow **CI**).
-- **Triggers:** `push` to `main`, `pull_request`. No `schedule:` — Actions here are CI/CD only.
+- **Required status checks:** job `build-test-package` in `.github/workflows/ci.yml` (workflow **CI**) and the repository-wide `secret-scan`. Site-only PRs report the site check as `build-test-package`.
+- **App triggers (excluding site-only changes):** `push` to `main`, `pull_request`. No `schedule:` — Actions here are CI/CD only.
 - **Actions:** every `uses:` stays pinned to a full commit SHA with a trailing `# vX.Y.Z` comment. Do not add floating `@vN` refs.
 - **Concurrency:** `group: ${{ github.workflow }}-${{ github.ref }}` with `cancel-in-progress: true`.
 
@@ -226,7 +226,7 @@ Optional full packaging check (macOS): `./build-app.sh` after tests pass.
 2. Add a `toggle…()` method on `SystemController`; add its read into `refresh()`.
 3. Add an `IconButton` in `ContentView` with an SF Symbol and a `.help()` title.
 4. If it needs a private/system API, put the bridge in its own file and guard it.
-5. Its link comes from its title (`ToggleID.slug`). Add the slug to the README
+5. Its link comes from its title (`ToggleID.slug`). Add the slug to the user guide (docs/GUIDE.md)
    Links table, and give its refresh probe the control's `actionKey`.
 
 ## Permissions the app relies on

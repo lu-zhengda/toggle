@@ -1,0 +1,48 @@
+name: Site check
+
+on:
+  pull_request:
+    paths: ['site/**', '.github/workflows/site.yml', '.github/workflows/pages.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      only_site: ${{ steps.diff.outputs.only_site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Compare the full PR, counting moves out of or into site as mixed.
+          git diff --no-renames --name-only -z "$BASE...$HEAD_SHA" > "$RUNNER_TEMP/paths"
+          python3 - "$RUNNER_TEMP/paths" >> "$GITHUB_OUTPUT" <<'PY'
+          from pathlib import Path
+          import sys
+          paths = Path(sys.argv[1]).read_bytes().split(b'\0')[:-1]
+          if paths and all(p.startswith(b'site/') for p in paths):
+              print('only_site=true')
+          PY
+
+  check:
+    needs: scope
+    # Only replace the required app context when app CI is path-filtered out.
+    name: ${{ needs.scope.outputs.only_site == 'true' && 'build-test-package' || 'site-check' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 site/check.py

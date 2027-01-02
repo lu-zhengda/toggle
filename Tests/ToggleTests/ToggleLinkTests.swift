@@ -206,12 +206,12 @@ final class ToggleLinkTests: XCTestCase {
         XCTAssertTrue(script.contains("<key>CFBundleURLSchemes</key>"))
     }
 
-    func testReadmeListsEveryControlAndOnlyLinksThatParse() throws {
-        let readme = try repositoryFile("README.md")
+    func testGuideListsEveryControlAndOnlyLinksThatParse() throws {
+        let guide = try repositoryFile("docs/GUIDE.md")
         for id in ToggleID.allCases {
-            XCTAssertTrue(readme.contains("`\(id.slug)`"), "README does not list \(id.slug)")
+            XCTAssertTrue(guide.contains("`\(id.slug)`"), "Guide does not list \(id.slug)")
         }
-        let examples = readme.components(separatedBy: "\"").filter { $0.hasPrefix("toggle://") }
+        let examples = guide.components(separatedBy: "\"").filter { $0.hasPrefix("toggle://") }
         XCTAssertGreaterThanOrEqual(examples.count, 7)
         for example in examples {
             XCTAssertNotNil(try link(example), example)
